@@ -1,6 +1,6 @@
 # H1 A / B 盘安装
 
-从私有 Release 下载 `program.zip`、`resources.zip` 和可选的 `actor-lod.zip`，先核对 `RUNTIME-SHA256SUMS.txt`。源代码 ZIP 不包含运行资源。
+从 [v0.1.0-alpha.2 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载 `program.zip`、`resources.zip` 和可选的 `actor-lod.zip`（文件名含版本前缀），先核对 `RUNTIME-SHA256SUMS.txt`。源代码 ZIP 不包含运行资源。
 
 | 文件 | 解压位置 | 结果 |
 | --- | --- | --- |
@@ -8,7 +8,9 @@
 | resources.zip | H1 A 或 B 盘根目录 | 所选盘的 `应用\数据\游戏\PAL3\manifest.p3m`、`PAL3.PAK`、`audio/`、`movie/` |
 | actor-lod.zip（可选） | 与主资源相同的盘根目录 | 同一目录的 `PAL3LOD.PAK` |
 
-主资源展开 932,174,840 字节（约 889 MiB），LOD 86,904,950 字节（约 83 MiB），程序另约 1.6 MB。A 盘空间不够时用 B；不要求把同一套数据复制两份。不要在解压路径里再增加一层压缩包文件名。
+主资源展开 611,258,370 字节（约 583 MiB），LOD 86,904,950 字节（约 83 MiB），资源合计约 665.8 MiB；程序另约 1.6 MB。A 盘空间不够时用 B；不要求把同一套数据复制两份。不要在解压路径里再增加一层压缩包文件名。
+
+本版地图包、52 段视频及清单配套发布。升级主资源时完整覆盖 `resources.zip`，不要只换清单或只换部分影片。资源包不包含存档和配置。
 
 启动时先查 B 盘的 manifest，存在则整套使用 B，否则使用 A。模型、贴图、文字、菜单、音频、影片、LOD 都跟随这一选择。不会将 B 盘的残包和 A 盘拼接；如需切回 A，先退出程序并移除 B 上残留的 manifest，或补齐 B 上完整资源。移动或卸载资源前保留自己的存档。
 

@@ -19,6 +19,8 @@ def main():
     sums=[]
     for p in (archive,out/'source-manifest.json'):sums.append(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name)
     (out/'SHA256SUMS.txt').write_text('\n'.join(sums)+'\n')
-    (out/'RELEASE_NOTES.md').write_text('仙剑3 H1 引擎源码预览 '+version+'\n\n仅包含已审计源码、转换工具与验证说明。原版游戏素材、私有生成文件、固件、存档和完整 BDA 均不在此发布物中。完整私有构建与运行方法见 README。15 FPS 目标及自然全流程通关尚未完成。\n',encoding='utf-8')
+    notes=(ROOT/'RELEASE_NOTES.md').read_bytes()
+    assert ('v'+version) in notes.decode('utf-8').splitlines()[0], 'Release notes version mismatch'
+    (out/'RELEASE_NOTES.md').write_bytes(notes)
     print(json.dumps(meta))
 if __name__=='__main__':main()
