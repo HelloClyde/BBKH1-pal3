@@ -1,0 +1,3 @@
+# Preserve imported source and generated numeric tables byte-for-byte.
+* -text
+*.png binary

@@ -1,0 +1,7 @@
+{
+  "url": "https://github.com/MrDefinition1999/bbk-h1-bda-sdk.git",
+  "commit": "067fe072477861dfc8949d7b1a55279fb92d2548",
+  "toolchain": "mipsel-none-elf GCC 15.2.0",
+  "toolchain_url": "https://static.grumpycoder.net/pixel/mips/g++-mipsel-none-elf-15.2.0.zip",
+  "toolchain_archive_sha256": "8ba866e25c9826ee04ab4310365d264e3e73769e3738bb58ae38fd6740b7ee8d"
+}

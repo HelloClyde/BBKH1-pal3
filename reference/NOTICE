@@ -1,0 +1,22 @@
+PAL3 for 9588
+Copyright 2026 PAL3 for 9588 contributors
+
+This product uses the BBK 9588 Native BDA SDK developed by HelloClyde,
+Copyright 2026 HelloClyde, under the Apache License 2.0. The SDK is fetched
+separately from https://github.com/HelloClyde/bbk9588-bda-sdk at commit
+ac4558a4c7d8ffbadf8de8f227cb9869e44d716c. Its NOTICE must be retained with
+binary distributions that contain SDK material.
+
+PAL3 for 9588 is an independent, unofficial compatibility project. It is not
+affiliated with, endorsed by, or sponsored by Softstar Technology, Softstar
+Entertainment, DOMO Studio, Valve, BBK, or the manufacturers of the target
+device. Product names and trademarks belong to their respective owners.
+
+The Apache License 2.0 applies only to original source code and documentation
+that the contributors are authorized to license. It does not grant rights to
+PAL3 game data, converted assets, firmware, NAND images, original applications,
+fonts, audio, video, trademarks, or other third-party material. None of that
+material is part of this source distribution or a PAL3 for 9588 binary release.
+
+Build-time tools and research references are listed in THIRD_PARTY.md. They are
+not relicensed by this project and are not bundled in release artifacts.
