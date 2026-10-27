@@ -1,13 +1,13 @@
-# H1 视频占用精简候选
+# H1 视频占用精简
 
 52 段影片直接从用户的 Steam 原始 Bink 资源重新编码，未对现有有损 H.264 二次转码。保持原有裁切、480×272、15 FPS、全部 32,430 帧及独立音轨。
 
-| 项目 | 原资源 | 新候选 |
+| 项目 | 原资源 | 精简资源 |
 | --- | ---: | ---: |
 | 52 段视频 | 248,248,791 字节 / 236.75 MiB | 195,213,047 字节 / 186.17 MiB |
 | 含此前地图精简的整套资源 | 751,199,102 字节 / 716.40 MiB | 698,163,320 字节 / 665.82 MiB |
 
-视频减少 50.58 MiB（21.36%）；整套资源合计还包含 manifest 减少的 38 字节。这是安装后的文件大小，FAT 分配簇会有少量取整差异。当前 H1 上尚未替换这批候选；设备此前约 971.87 MiB 的旧资源也还未换成地图精简包。
+视频减少 50.58 MiB（21.36%）；整套资源合计还包含 manifest 减少的 38 字节。这是安装后的文件大小，FAT 分配簇会有少量取整差异。2026-10-27 已把地图精简包及本页的视频资源安装到 H1 的 B 盘，整套资源从此前约 971.87 MiB 降至 665.82 MiB。
 
 ## 编码与画质
 
@@ -15,7 +15,7 @@
 
 原始 Bink 经同一裁切、缩放及帧率过滤后作为画质参照，全片逐帧比较结果：
 
-| 指标 | 当前 H.264 | 压缩候选 |
+| 指标 | 此前 H.264 | 精简版 |
 | --- | ---: | ---: |
 | 平均 SSIM（按帧加权） | 0.97654 | 0.97299 |
 | PSNR（按均方误差合并） | 41.84 dB | 40.60 dB |
@@ -32,6 +32,8 @@
 
 生产 BDA 和运行时源码没有更改，原 BDA 的 SHA-256 仍为 `8b9f6259067bd957dd332e6b69522fc48e33e9afaf374d18f326dae8dc46e1fc`。
 
+2026-10-27 安装时先通过 H1Debug 完成地图包及 18 段视频的原生 CRC 事务；用户切换到 USB 磁盘模式后，核对 BBK NAND/SD 的设备身份，用磁盘方式补齐剩余 35 个文件，最后替换 manifest。设备上全部 248 个资源文件的 SHA-256 与本地精简包一致，合计 698,163,320 字节。存档、配置、原性能日志和生产 BDA 的哈希保持不变。复制验收已完成，新视频的物理播放速度验收仍待恢复调试连接；文件校验不能代替播放测试。
+
 ## 本地输出及重建
 
 候选完整资源目录为 `build/device-video-compact/PAL3/`，其中含之前已验证的地图精简 PAK。视频编码报告在 `build/device-video-compact/extraction.json`，全片画质及文件核对在 `verification.json`，MIPS 报告在 `build/movie-storage-codec-mips/verification.json`。所有游戏资源、原始影片和对照截图均在忽略目录内，不提交到源码 Git。
@@ -42,4 +44,4 @@ python tools/verify_movie_storage.py --original-work 'PATH/TO/original-movie480-
 python platform/tests/movie_codec_mips.py --resources build/device-video-compact/PAL3 --output-dir build/movie-storage-codec-mips
 ```
 
-对已有资源做更新时需要成套替换 `movie/` 的 52 个 P3V 和配套 `manifest.p3m`，无需更换 BDA 或音频。先保留原版本，待真机速度及画质验收后再替换设备上的正式资源。本轮未修改 H1 文件、存档或配置，也未发布到 GitHub Release。
+对已有资源做更新时需要成套替换 `movie/` 的 52 个 P3V 和配套 `manifest.p3m`，无需更换 BDA 或音频。原版本保留在电脑上。安装记录及逐文件 SHA-256 在忽略目录 `build/hardware-resource-update-20261027/usb-copy-verification.json`；原生 CRC 回执同目录保留，后续磁盘补齐没有重复写入已完成的地图。当前 GitHub Release 附件尚未替换。
