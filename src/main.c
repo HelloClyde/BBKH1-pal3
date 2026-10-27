@@ -2936,6 +2936,12 @@ int bda_main(void)
     pal3_log_u32("CPU_CLOCK_RUNNING_CPCCR=",h1_clock_stats[30]);
     pal3_log_u32("CPU_CLOCK_RUNNING_CPPCR=",h1_clock_stats[31]);
 #endif
+#ifdef PAL3_STORAGE_BENCH
+    {
+        extern int pal3_asset_storage_benchmark(void);
+        pal3_log_u32("STORAGE_BENCH_RESULT=",pal3_asset_storage_benchmark());
+    }
+#endif
     asset_result = pal3_asset_bundle_load(&assets);
     if (asset_result != PAL3_ASSET_OK) {
         pal3_log_text("ASSET_LOAD=FAILED");

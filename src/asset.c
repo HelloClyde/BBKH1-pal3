@@ -857,6 +857,50 @@ void pal3_pack_unload(pal3_pack_t *pack)
     bda_memset(pack, 0, sizeof(*pack));
 }
 
+#ifdef PAL3_STORAGE_BENCH
+/* Test-only hook inside the ordinary complete game, before its normal title.
+ * Same allocator/reader/CRC and 408 MHz lifecycle as the shipped application.
+ * Raw and compressed versions never occupy RAM simultaneously. */
+#include "pal3_platform.h"
+volatile u32 pal3_storage_probe[4u+18u*8u];
+int pal3_asset_storage_benchmark(void)
+{
+    const char *paths[3][2]={
+        {"A:\\PAL3\\scene\\Q01_b.p3s","A:\\PAL3\\benchExact\\q01.p3s"},
+        {"A:\\PAL3\\scene\\Q09_c.p3s","A:\\PAL3\\benchExact\\q09.p3s"},
+        {"A:\\PAL3\\scene\\M01_2.p3s","A:\\PAL3\\benchExact\\m01.p3s"}
+    };
+    u32 row=0u;
+    bda_memset((void *)pal3_storage_probe,0,sizeof(pal3_storage_probe));
+    pal3_storage_probe[0]=0x53545a31u;pal3_storage_probe[1]=1u;
+    for(u32 scene=0u;scene<3u;++scene){
+        u32 expected_crc=0u,expected_size=0u;
+        for(u32 round=0u;round<4u;++round)for(u32 packed=0u;packed<2u;++packed){
+            pal3_pack_t pack;
+            u32 start=pal3_platform_time_ms();
+            u32 result=pal3_pack_load(&pack,paths[scene][packed],PAL3_MAGIC_SCENE);
+            u32 elapsed=pal3_platform_time_ms()-start;
+            u32 size=result?0u:pack.size,crc=result?0u:pal3_crc32(pack.data,pack.size);
+            if(!round && !packed){expected_crc=crc;expected_size=size;}
+            if(result || crc!=expected_crc || size!=expected_size)pal3_storage_probe[3]=1u+scene;
+            pal3_pack_unload(&pack);
+            if(round){
+                volatile u32 *r=&pal3_storage_probe[4u+row*8u];
+                r[0]=scene;r[1]=round;r[2]=packed;r[3]=result;
+                r[4]=elapsed;r[5]=size;r[6]=crc;r[7]=pal3_memory_current();
+                pal3_storage_probe[2]=++row;
+            }
+            if(pal3_storage_probe[3])goto finished;
+        }
+    }
+finished:
+    pal3_resource_bundle_cache_close_all();g_resource_drive=0;
+    if(pal3_memory_current())pal3_storage_probe[3]=4u;
+    pal3_storage_probe[1]=2u;
+    return (int)pal3_storage_probe[3];
+}
+#endif
+
 const pal3_pack_section_t *pal3_pack_find_section(
     const pal3_pack_t *pack, u32 type
 )

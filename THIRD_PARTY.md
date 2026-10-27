@@ -10,6 +10,7 @@
 | Python/Pillow/pyelftools | PSF / MIT-CMU / public domain，具体版本见 requirements | 仅构建工具，不打包解释器、DLL 或库二进制 |
 | GCC/binutils | GNU 工具链及适用的 GCC Runtime Library Exception 3.1 | 安装脚本校验固定 ZIP 摘要；工具链不打包 |
 | LZO2、FFmpeg/x264、NumPy | LZO2 GPL-2.0-or-later；FFmpeg 依构建为 LGPL/GPL，x264 GPL；NumPy BSD | 只在用户主机转换时使用，不打包工具、DLL 或编解码器二进制 |
+| python-lz4 4.4.5 / LZ4 | Python 绑定 BSD-3-Clause；仅电脑侧可选编码依赖 | 生成已有 P3Z1 格式的地图存储，不链接进 BDA，不分发库二进制；解码仍由既有引擎实现 |
 
 游戏字体、文字说明、云图、UI 图、图标、模型、脚本、音视频和转换后的资源包归原权利人。它们不在源码树及源码 ZIP 中；生成器从用户自己的正版安装写入忽略目录 private/。源码中的布局坐标和资源 ID 模板没有原版说明字符串或像素。完整私有 BDA 含这些本地数据，与主资源和 LOD 包仅作为用户授权的私有 Release 附件保存，不适用源码 GPL。发布运行附件前检查仓库仍为私有。
 

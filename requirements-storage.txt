@@ -1,0 +1,2 @@
+# PC-side optional scene repacking, not needed by the BDA or normal build.
+lz4==4.4.5
