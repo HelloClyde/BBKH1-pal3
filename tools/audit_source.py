@@ -3,7 +3,7 @@ import hashlib,json,re,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 SHOTS={'docs/screenshots/title.png','docs/screenshots/save-menu.png','docs/screenshots/loaded-scene.png'}
-BLOCKED={'.bda','.exe','.dll','.dat','.log','.pak','.cpk','.rst','.nand','.iso','.zip','.tga','.dds','.ico','.ttf','.otf'}
+BLOCKED={'.bda','.exe','.dll','.dat','.log','.pak','.cpk','.rst','.nand','.iso','.zip','.tar','.xz','.zst','.7z','.tga','.dds','.ico','.ttf','.otf'}
 def inventory():
     raw=subprocess.check_output(['git','ls-files','--stage','-z'],cwd=ROOT)
     paths=[]

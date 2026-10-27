@@ -27,3 +27,7 @@ __pycache__/
 *.exe
 *.dll
 *.zip
+*.tar
+*.xz
+*.zst
+*.7z
