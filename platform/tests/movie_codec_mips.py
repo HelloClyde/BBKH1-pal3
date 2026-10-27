@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse,ctypes,hashlib,json,os,re,shutil,struct,subprocess,sys,time,zlib
 from gameplay_mips import Pal3Machine,ROOT,PREFIX
+from clock_game_mips import ClockRegisterModel
 from unicorn.mips_const import UC_MIPS_REG_PC,UC_MIPS_REG_V0
 sys.path.insert(0,str(ROOT/'tools/legacy_assets'))
 from pack_movie import MOVIE_HEADER,encode_movie
@@ -75,7 +76,7 @@ def reference_hashes(cases,out):
             case['expected_rgb565_sha256']=hashlib.sha256(rgb.raw).hexdigest()
         finally:lib.h264bsdShutdown(decoder);lib.h264bsdFree(decoder)
 
-class MovieMachine(Pal3Machine):
+class MovieMachine(ClockRegisterModel,Pal3Machine):
     def __init__(self,*a,cases,**kw):self.cases=cases;self.rows=[];super().__init__(*a,**kw)
     def event(self,code,key,*a):
         step=struct.unpack('<I',self.read(self.meta['symbols']['pal3_movie_probe_step'],4))[0]
@@ -102,20 +103,23 @@ def main():
     m=MovieMachine(out/'H1PAL3.bda',root,out,'fixture',100,cases=cases);failure=None
     try:
         while not m.finished and time.monotonic()-m.started<600:
-            m.uc.emu_start(m.uc.reg_read(UC_MIPS_REG_PC) or 0x83c00020,0,timeout=5_000_000,count=0)
+            m.uc.emu_start(m.uc.reg_read(UC_MIPS_REG_PC) or 0x83c00020,0,timeout=20_000_000,count=0)
         result=struct.unpack('<I',m.read(m.meta['symbols']['pal3_movie_probe_result'],4))[0]
         assert m.finished and result==0x600d,('check',result,len(m.rows))
         assert m.uc.reg_read(UC_MIPS_REG_V0)==0 and len(m.rows)==len(cases)
+        clock=list(struct.unpack('<52I',m.read(m.meta['symbols']['h1_clock_stats'],208)))
+        assert clock[2:4]==[2,0] and clock[8:19]==clock[41:52]
         # This fixture installs only A:. The production drive selector probes
         # B:'s manifest first, then commits to A: when that manifest is absent.
         unexpected_missing=[name for name in m.missing if name.lower()!=('B'+PREFIX[1:]+'manifest.p3m').lower()]
         assert not m.allocations and not m.handles and not m.gui_active and not unexpected_missing,unexpected_missing
-    except Exception as e:failure=repr(e)
+    except Exception as e:failure=f'{type(e).__name__}: {e}; pc=0x{m.uc.reg_read(UC_MIPS_REG_PC):08x}'
     report=dict(ok=failure is None,error=failure,sha256=m.meta['sha256'],manifest_sha256=sha(args.resources/'manifest.p3m'),
         bundle_sha256=sha(args.resources/'PAL3.PAK'),checks=struct.unpack('<I',m.read(m.meta['symbols']['pal3_movie_probe_checks'],4))[0],
         real_movies_checked=sum(c['flags']==0 for c in m.rows),all_case_pixels_match=all(c.get('rgb565_sha256')==c.get('expected_rgb565_sha256') for c in m.rows),
         cases=m.rows,snapshots=m.snapshots,leaked_allocations=len(m.allocations),leaked_handles=len(m.handles),
-        instruction_counter_enabled=False,per_call_timeout_seconds=5,hardware_verified=False,seconds=time.monotonic()-m.started,
+        instruction_counter_enabled=False,per_call_timeout_seconds=20,hardware_verified=False,seconds=time.monotonic()-m.started,
+        modeled_clock_registers_restored=bool(m.finished and m.clock_writes),
         missing_paths=m.missing,gui_active=m.gui_active,finished=m.finished,return_code=m.uc.reg_read(UC_MIPS_REG_V0),
         mxu_operations=m.mxu['operations'],mxu_calls=m.mxu['calls'],
         open_handles={str(handle):list(row[:2]) for handle,row in m.handles.items()})

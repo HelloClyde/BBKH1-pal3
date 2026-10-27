@@ -11,6 +11,10 @@ from build_assets import ENTRY_MOVIE,ManifestInput,decode_manifest_file_entries,
 
 WIDTH,HEIGHT,FPS,VERSION=480,272,15,4
 X264='aud=1:repeat-headers=1:keyint=30:scenecut=0:bframes=0:cabac=0:ref=1:weightp=0:no-deblock=1'
+# Lookahead and adaptive quantization are encoder-only work. Keep the same
+# one-reference, integer-motion, CAVLC I/P decoder feature set as ultrafast.
+STORAGE_X264=(X264.replace('keyint=30','keyint=60')+
+    ':aq-mode=1:aq-strength=0.8:dct-decimate=1:mbtree=1:rc-lookahead=40')
 
 def sha(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -46,7 +50,7 @@ def movie_crop(ffmpeg,path,width,height,log):
         return [w,h,x,y]
     return [width,height,0,0]
 
-def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256):
+def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256,x264_parameters=X264):
     name,source,source_sha,old_frames=item;begin=time.monotonic()
     job=work/name;job.mkdir(exist_ok=True)
     target=output/'movie'/f'{name}.p3v';report=job/'verification.json'
@@ -65,7 +69,7 @@ def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256):
     run([ffmpeg,'-v','error','-threads','2','-filter_threads','1','-i',source,'-an','-vf',filt,
          '-c:v','libx264','-threads','2','-preset','ultrafast','-tune','fastdecode','-crf',crf,
          '-profile:v','baseline','-level:v','2.1','-pix_fmt','yuv420p','-color_range','tv',
-         '-x264-params',X264,'-f','h264','-y',encoded])
+         '-x264-params',x264_parameters,'-f','h264','-y',encoded])
     raw=encoded.read_bytes();starts=[m.start() for m in re.finditer(b'\x00\x00\x00\x01\x09',raw)]
     assert starts and starts[0]==0,(name,'AUD framing')
     aus=[raw[a:b] for a,b in zip(starts,starts[1:]+[len(raw)])]
@@ -92,7 +96,7 @@ def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256):
     write_atomic(target,video)
     result=dict(ok=True,name=name,source_sha256=source_sha,source_dimensions=[width,height],source_crop=crop,
         dimensions=[WIDTH,HEIGHT],codec='H.264 constrained baseline / CAVLC / I+P / one reference / deblock off',
-        preset='ultrafast',crf=crf,fps=FPS,frames=len(aus),old_frames=old_frames,max_access_unit_bytes=max_frame,
+        preset='ultrafast',crf=crf,x264_parameters=x264_parameters,fps=FPS,frames=len(aus),old_frames=old_frames,max_access_unit_bytes=max_frame,
         video_bytes=len(video),video_sha256=hashlib.sha256(video).hexdigest(),all_frames_match_ffmpeg=True,
         decoded_yuv_sha256=decoded_hash.hexdigest(),profile_sha256=profile_sha256,decoder_sha256=decoder_sha256,
         seconds=round(time.monotonic()-begin,2))
@@ -110,6 +114,8 @@ def main():
     p.add_argument('--decoder-source',type=Path,default=ROOT/'src/h264bsd')
     p.add_argument('--ffmpeg',type=Path,default=Path(r'D:\Program Files\ffmpeg-5.1.2-essentials_build\bin\ffmpeg.exe'))
     p.add_argument('--jobs',type=int,default=2);p.add_argument('--crf',type=int,default=23)
+    p.add_argument('--storage-profile',choices=('original','compact'),default='original',
+                   help='compact improves encoder allocation without adding decoder features')
     args=p.parse_args();base=args.base.resolve();output=args.output.resolve();work=args.work.resolve()
     assert base!=output and output.is_relative_to(ROOT/'build') and 1<=args.jobs<=4
     output.mkdir(parents=True,exist_ok=True);work.mkdir(parents=True,exist_ok=True)
@@ -132,11 +138,12 @@ def main():
         with (base/relative).open('rb') as f:header=MOVIE_HEADER.unpack(f.read(64))
         items.append((name,path,source_sha,header[7]));old_bytes+=size
     assert len(items)==52,len(items)
-    profile_sha256=hashlib.sha256((sha(Path(__file__))+sha(args.ffmpeg)+X264+str(args.crf)).encode()).hexdigest()
+    x264_parameters=STORAGE_X264 if args.storage_profile=='compact' else X264
+    profile_sha256=hashlib.sha256((sha(Path(__file__))+sha(args.ffmpeg)+x264_parameters+str(args.crf)).encode()).hexdigest()
     decoder_sha256=hashlib.sha256(b''.join(f.read_bytes() for f in sorted(args.decoder_source.iterdir()) if f.suffix in ('.c','.h'))).hexdigest()
     lib=host_decoder(args.decoder_source,work);results=[]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures=[pool.submit(convert_one,x,args.ffmpeg,work,output,lib,args.crf,profile_sha256,decoder_sha256) for x in items]
+        futures=[pool.submit(convert_one,x,args.ffmpeg,work,output,lib,args.crf,profile_sha256,decoder_sha256,x264_parameters) for x in items]
         for future in as_completed(futures):results.append(future.result())
     replacements=[ManifestInput(ENTRY_MOVIE,f'movie/{r["name"]}.p3v',(output/'movie'/f'{r["name"]}.p3v').read_bytes()) for r in results]
     manifest=upsert_manifest_entries(original_manifest,replacements)
@@ -147,7 +154,7 @@ def main():
         movie_bytes=sum(x['video_bytes'] for x in results),dimensions=[WIDTH,HEIGHT],format_version=VERSION,
         all_frames_match_ffmpeg=all(x['all_frames_match_ffmpeg'] for x in results),
         original_cpk_sha256={a.path.name:sha(a.path) for a in archives},
-        ffmpeg=str(args.ffmpeg),x264_parameters=X264,crf=args.crf,profile_sha256=profile_sha256,decoder_sha256=decoder_sha256,
+        ffmpeg=str(args.ffmpeg),storage_profile=args.storage_profile,x264_parameters=x264_parameters,crf=args.crf,profile_sha256=profile_sha256,decoder_sha256=decoder_sha256,
         results=sorted(results,key=lambda x:x['name']),hardware_verified=False)
     args.report.parent.mkdir(parents=True,exist_ok=True);args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')
     print(json.dumps({k:v for k,v in report.items() if k!='results'}),flush=True)
