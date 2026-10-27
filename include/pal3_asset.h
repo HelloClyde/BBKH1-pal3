@@ -333,6 +333,8 @@ const pal3_pack_section_t *pal3_pack_find_section(
     const pal3_pack_t *pack, u32 type
 );
 
+pal3_asset_result_t pal3_asset_bundle_load_title(pal3_asset_bundle_t *bundle);
+pal3_asset_result_t pal3_asset_bundle_prepare_gameplay(pal3_asset_bundle_t *bundle);
 pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle);
 #if PAL3_DEFER_COMBO_DATA
 /* Transactional storage changes: failure preserves the currently valid pack.

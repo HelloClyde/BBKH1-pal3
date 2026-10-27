@@ -307,6 +307,16 @@ static const char *pal3_script_string(
 {
     if (!script || offset >= script->constants_size)
         return "";
+#ifdef H1PAL3_NATIVE
+    {
+        static const char original[] = "韩用：\\n知道吗？\\i使用鼠标滚轮可以旋转镜头\\r，这样就不怕人物被挡住了。";
+        const char *text = (const char *)(script->constants + offset);
+        u32 index=0u;
+        while (original[index] && text[index]==original[index])++index;
+        if (!original[index] && !text[index])
+            return "韩用：\\n知道吗？\\i使用方向键可以旋转镜头\\r，这样就不怕人物被挡住了。";
+    }
+#endif
     return (const char *)(script->constants + offset);
 }
 

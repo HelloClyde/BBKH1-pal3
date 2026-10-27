@@ -2846,10 +2846,9 @@ static pal3_asset_result_t pal3_asset_bundle_load_scene_actors(
     return PAL3_ASSET_OK;
 }
 
-pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle)
+pal3_asset_result_t pal3_asset_bundle_load_title(pal3_asset_bundle_t *bundle)
 {
     pal3_asset_result_t result;
-    u32 manifest_index;
     if (!bundle)
         return PAL3_ASSET_ERR_LAYOUT;
     pal3_resource_bundle_cache_close_all();
@@ -2870,6 +2869,32 @@ pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle)
     result = pal3_manifest_bind(&bundle->manifest);
     if (result != PAL3_ASSET_OK)
         goto fail;
+    result = pal3_pack_load(
+        &bundle->font.pack, "A:\\PAL3\\ui\\PAL3.p3f",
+        PAL3_MAGIC_FONT
+    );
+    if (result != PAL3_ASSET_OK)
+        goto fail;
+    result = pal3_font_bind(&bundle->font);
+    if (result != PAL3_ASSET_OK)
+        goto fail;
+    return PAL3_ASSET_OK;
+
+fail:
+    pal3_asset_bundle_unload(bundle);
+    return result;
+}
+
+/* Title startup owns only the manifest/font. Gameplay is prepared once on
+ * selection; returning home retains its catalog without rereading it. */
+pal3_asset_result_t pal3_asset_bundle_prepare_gameplay(pal3_asset_bundle_t *bundle)
+{
+    pal3_asset_result_t result;
+    u32 manifest_index;
+    if (!bundle || !bundle->manifest.pack.data || !bundle->font.info)
+        return PAL3_ASSET_ERR_LAYOUT;
+    if (bundle->scene.info && bundle->actor.info && bundle->combat.pack.data)
+        return PAL3_ASSET_OK;
     result = pal3_pack_load(
         &bundle->scene.pack, "A:\\PAL3\\scene\\M01_1.p3s",
         PAL3_MAGIC_SCENE
@@ -2898,15 +2923,6 @@ pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle)
     if (result != PAL3_ASSET_OK)
         goto fail;
     result = pal3_script_bind(bundle->script);
-    if (result != PAL3_ASSET_OK)
-        goto fail;
-    result = pal3_pack_load(
-        &bundle->font.pack, "A:\\PAL3\\ui\\PAL3.p3f",
-        PAL3_MAGIC_FONT
-    );
-    if (result != PAL3_ASSET_OK)
-        goto fail;
-    result = pal3_font_bind(&bundle->font);
     if (result != PAL3_ASSET_OK)
         goto fail;
     result = pal3_pack_load(
@@ -2955,6 +2971,13 @@ pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle)
 fail:
     pal3_asset_bundle_unload(bundle);
     return result;
+}
+
+pal3_asset_result_t pal3_asset_bundle_load(pal3_asset_bundle_t *bundle)
+{
+    pal3_asset_result_t result = pal3_asset_bundle_load_title(bundle);
+    return result == PAL3_ASSET_OK
+        ? pal3_asset_bundle_prepare_gameplay(bundle) : result;
 }
 
 static const char *pal3_manifest_entry_action(
@@ -4104,9 +4127,9 @@ u32 pal3_asset_max_actor_vertices(
 {
     u32 maximum;
     u32 index;
-    if (!bundle || !bundle->actor.info)
+    if (!bundle)
         return 0u;
-    maximum = bundle->actor.info->vertex_count;
+    maximum = bundle->actor.info ? bundle->actor.info->vertex_count : 0u;
     for (index = 0u; index < bundle->manifest.entry_count; ++index) {
         const pal3_manifest_entry_disk_t *entry =
             &bundle->manifest.entries[index];

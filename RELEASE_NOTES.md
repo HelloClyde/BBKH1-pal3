@@ -1,23 +1,28 @@
-# 仙剑3 H1 v0.1.0-alpha.2
+# 仙剑3 H1 v0.1.0-alpha.3
 
-本版精简设备端地图与视频资源，含人物 LOD 的安装占用从约 971.9 MiB 降至 **665.8 MiB**。程序延续首次存档及冷读取修复，支持 H1 / Y100 V1.41、480×272、实体键盘、触摸、声音及 A/B 盘资源加载。
+本版更新菜单返回、触摸寻路提示、司南、战斗取景和滑雪界面。已有 v0.1.0-alpha.2 完整资源的设备只需替换程序。
 
-- 地图采用现有 P3Z1/LZ4 存储，解码数据保持一致；三处 B 盘真机地图载入对照更快。
-- 52 段影片从 Steam 原始素材重新编码，保持 480×272、15 FPS，视频占用从 236.7 MiB 降至 186.2 MiB。
-- 整套资源已装入 H1，248 个文件的 SHA-256 均与发布输入一致；保留现有存档和配置。
-- 更新 A/B 安装说明、资源压缩工具及画质验证记录。
+- 游戏菜单与小游戏的退出返回主菜单，场景中只由 M 打开菜单，X/Esc 保留取消功能；从城市返回标题后可再次开始游戏或读取进度。
+- 标题页按需加载，首次显示标题的资源读取量由 7,084,162 降至 710,408 字节。这是相同资源上的文件系统模型计数，不是加载秒数。
+- 点击地面显示跟随世界坐标的目的地标记，到达或改用 WASD 后移除；左下角恢复原版 64×64 司南，点击恢复镜头。
+- 战斗按实际占用阵位和模型边界取景，目标箭头、提示跟随模型头顶，保持敌我双方可见；使用原版镜头朝向参数适配 480×272。
+- 滑雪沿路线连续转向，逻辑与绘制频率分开；右上角恢复原版 59 秒倒计时与中文数字素材，去除自加的 GET 和英文说明，使用 H1 中文按键提示。
+- 修正滑雪旧加速上限无法在恢复的时限内完成路线的问题，验证持续加速、跳跃可完成整条路线，超时失败会清除本轮未结算古董。
+- 开局旋转镜头提示改为 H1 方向键文案。
 
-| 附件 | 用法 |
+完整 BDA 已装入 H1。已验证现有进度读取、X/M、菜单和滑雪返回、正常退出以及用户文件保护；新滑雪界面短测 56 帧 / 4.031 秒，约 13.89 FPS。退出时钟恢复、当前分配归零。离线另验证 10 组战斗配置、30 张画面与完整滑雪路线；结果不等同于全流程通关。
+
+## 下载与安装
+
+| 附件 | 用途 |
 | --- | --- |
-| `BBKH1-pal3-v0.1.0-alpha.2-program.zip` | 解压到 A 盘根目录，得到 `A:\应用\程序\仙剑3.bda` |
-| `BBKH1-pal3-v0.1.0-alpha.2-resources.zip` | 主资源展开约 583 MiB，整包解压到 A 或 B 盘根目录 |
-| `BBKH1-pal3-v0.1.0-alpha.2-actor-lod.zip` | 可选人物 LOD，展开约 83 MiB，解压到同一资源盘根目录 |
-| `H1PAL3.bda` | 与程序包中相同的完整 BDA，可改名为 `仙剑3.bda` 后手动安装 |
-| `INSTALL-A-B.md`、`runtime-manifest.json`、`RUNTIME-SHA256SUMS.txt` | 安装说明、运行附件清单及 SHA-256 |
-| `*-source-only.zip`、`source-manifest.json`、`SHA256SUMS.txt`、`RELEASE_NOTES.md` | 标签提交对应的源码、清单与校验记录 |
+| `BBKH1-pal3-v0.1.0-alpha.3-program.zip` | 解压到 A 盘根目录，更新 `应用\程序\仙剑3.bda` |
+| `H1PAL3.bda` | 与程序 ZIP 相同的完整 BDA，可手动替换 |
+| `INSTALL-A-B.md`、`program-manifest.json`、`PROGRAM-SHA256SUMS.txt` | 安装说明、程序清单与校验 |
+| `*-source-only.zip`、`source-manifest.json`、`SHA256SUMS.txt`、`RELEASE_NOTES.md` | 本标签的源码、清单与校验 |
 
-资源目录为所选盘的 `应用\数据\游戏\PAL3\`。两盘均有清单时优先读 B，整套资源使用同一盘；程序、存档和配置位于 A。升级时完整替换主资源包，保留自己的存档及配置。
+首次安装的主资源与可选 LOD 从 [v0.1.0-alpha.2 资源附件](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载。资源仍为约 665.8 MiB，支持 A/B 盘；本版没有改动资源包，也不包含或覆盖个人存档、缩略图与配置。
 
-程序 SHA-256：`8b9f6259067bd957dd332e6b69522fc48e33e9afaf374d18f326dae8dc46e1fc`。SDK 固定 `067fe072477861dfc8949d7b1a55279fb92d2548`。
+程序 SHA-256：`57fb06249118a1655695e68f347198029ec53e0b1fed136c6986446a9c528d4f`，1,644,272 字节。SDK 固定 `067fe072477861dfc8949d7b1a55279fb92d2548`。
 
-验证细节见 [验证记录](https://github.com/HelloClyde/BBKH1-pal3/blob/v0.1.0-alpha.2/docs/VALIDATION.md)、[地图存储](https://github.com/HelloClyde/BBKH1-pal3/blob/v0.1.0-alpha.2/docs/DEVICE_STORAGE.md) 和 [视频体积与画质](https://github.com/HelloClyde/BBKH1-pal3/blob/v0.1.0-alpha.2/docs/VIDEO_STORAGE.md)。游戏素材权利归原权利人，源码许可证不适用于这些素材。
+详见 [交互修复验证](https://github.com/HelloClyde/BBKH1-pal3/blob/v0.1.0-alpha.3/docs/INTERACTION_FIXES.md) 与 [安装说明](https://github.com/HelloClyde/BBKH1-pal3/blob/v0.1.0-alpha.3/docs/INSTALL_A_B.md)。游戏素材权利归原权利人，源码许可证不适用于这些素材。

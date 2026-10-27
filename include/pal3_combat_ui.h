@@ -48,6 +48,8 @@ static __inline__ u32 pal3_battle_guard_first(const pal3_combat_t *c)
 int pal3_game_combat_point(const pal3_game_t *game,
     const pal3_asset_bundle_t *assets,const pal3_combatant_t *actor,
     s32 height,s32 *x,s32 *y);
+s32 pal3_game_combat_head_height(const pal3_asset_bundle_t *assets,
+    const pal3_combatant_t *actor);
 int pal3_combat_ui_draw(pal3_renderer_t *renderer,
     const pal3_asset_bundle_t *assets,const pal3_game_t *game,
     const pal3_input_state_t *input);

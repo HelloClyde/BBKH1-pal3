@@ -21,7 +21,7 @@ class FrontendArtworkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='pal3-title-alpha-') as directory:
             exe=Path(directory)/'test.exe'
             result=subprocess.run([cc,'-std=gnu11','-O2','-flto','-ffunction-sections',
-                '-fdata-sections','-DH1PAL3_NATIVE=1','-Wall','-Wextra','-Werror',
+                '-fdata-sections','-DH1PAL3_NATIVE=1','-DPAL3_INDEXED_MAP=1','-Wall','-Wextra','-Werror',
                 '-Wno-attributes','-Wno-pointer-to-int-cast','-I',str(ROOT/'platform'),
                 '-I',str(ROOT/'include'),str(ROOT/'tests/frontend_image_test.c'),
                 '-Wl,--gc-sections','-o',str(exe)],capture_output=True,text=True)

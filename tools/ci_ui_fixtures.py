@@ -23,4 +23,11 @@ def prepare(output):
       'static const pal3_image_asset_t title_cloud_art[20]={']
     clouds += ['{.info=&ci_cloud_info,.pixels=ci_cloud_pixels,.alpha=ci_cloud_alpha,.alpha_size=1},']*20
     clouds+=['};'];(output/NAMES[1]).write_text('\n'.join(clouds)+'\n')
+    (output/'pal3_field_art.inc').write_text('/* Synthetic compass; no retail pixels. */\nstatic const u16 field_compass_pixels[4096]={0};\nstatic const u8 field_compass_alpha[4096]={0};\n')
+    ski=['/* Synthetic compile fixture; no retail pixels. */','static const pal3_image_asset_t ski_ui_art[11]={']
+    ski+=['{.info=&ci_cloud_info,.pixels=ci_cloud_pixels,.alpha=ci_cloud_alpha,.alpha_size=1},']*11
+    # Cloud fixture symbols live in frontend.c; give the renderer its own data.
+    ski='\n'.join(ski+['};']).replace('ci_cloud_', 'ci_ski_')
+    ski='static const u16 ci_ski_pixels[1]={0};\nstatic const u8 ci_ski_alpha[1]={0};\nstatic const pal3_image_info_disk_t ci_ski_info={1,1,2,1,1,3};\n'+ski+'\n'
+    (output/'pal3_ski_ui_art.inc').write_text(ski)
     return output

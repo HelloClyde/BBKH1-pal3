@@ -42,6 +42,7 @@ static const char *const front_art_names[ART_COUNT] = {
 };
 
 typedef struct pal3_frontend {
+    pal3_asset_bundle_t *assets;
     pal3_renderer_t renderer;
     pal3_image_asset_t art[ART_COUNT];
     pal3_input_state_t input;
@@ -88,11 +89,36 @@ static int front_button_at(const pal3_frontend_t *front, u16 x, u16 y)
     return -1;
 }
 
+static int front_page_art(pal3_frontend_t *front, u32 page)
+{
+    u32 mask = page == FRONT_HOME || page == FRONT_LOAD ? 31u :
+        page == FRONT_GALLERY ? (1u<<ART_GALLERY)|(1u<<ART_THUMBNAILS)|(1u<<ART_BACK) :
+        page == FRONT_CREDITS ? (1u<<ART_CREDITS)|(1u<<ART_BACK) :
+        page == FRONT_MINIGAMES ? (1u<<ART_MINIGAMES)|(1u<<ART_MINI_CARDS)|(1u<<ART_BACK) : 0u;
+    u32 index;
+    for (index=0u;index<ART_COUNT;++index) {
+        if (!(mask & (1u<<index)) || front->art[index].info) continue;
+        if (pal3_asset_load_image(front->assets,&front->art[index],front_art_names[index])!=PAL3_ASSET_OK) {
+            pal3_log_text("FRONTEND=ART_LOAD_FAILED");
+            pal3_log_text(front_art_names[index]);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static void front_page(pal3_frontend_t *front, u32 page, u32 now)
 {
     static const char *const names[]={"FRONTEND=HOME","FRONTEND=GALLERY",
         "FRONTEND=CREDITS","FRONTEND=MINIGAMES","FRONTEND=MOVIE",
         "FRONTEND=APPRAISE","FRONTEND=SKI","FRONTEND=LOAD"};
+    if (front_page_art(front,page)!=0) {
+        front->status="画面读取失败";
+        front->pending=-1;
+        return;
+    }
+    /* Page I/O must not count toward animation/simulation elapsed time. */
+    now=pal3_platform_time_ms();
     front->page=page;
     front->page_ms=front->update_ms=now;
     front->pending=-1;
@@ -121,6 +147,8 @@ static int front_restore_scene(pal3_frontend_t *front, pal3_asset_bundle_t *asse
 
 static int front_begin_trial(pal3_frontend_t *front, pal3_asset_bundle_t *assets, u32 now)
 {
+    if (pal3_asset_bundle_prepare_gameplay(assets)!=PAL3_ASSET_OK) return -1;
+    front->trial_actions=0u;
     front->trial=pal3_memory_alloc(sizeof(*front->trial));
     front->trial_vm=pal3_memory_alloc(sizeof(*front->trial_vm));
     if (!front->trial || !front->trial_vm) {
@@ -348,6 +376,7 @@ int pal3_frontend_run(pal3_platform_t *platform,
     u32 index;
     int choice=4;
     bda_memset(&front,0,sizeof(front));
+    front.assets=assets;
     front.pending=-1;
     front.status=status;
     pal3_config_init(&front.config);
@@ -359,14 +388,7 @@ int pal3_frontend_run(pal3_platform_t *platform,
     if (pal3_renderer_init(&front.renderer,pal3_asset_max_actor_vertices(assets))!=0)
         return 4;
     pal3_movie_bind_framebuffer(front.renderer.pixels,PAL3_LOGICAL_WIDTH*PAL3_LOGICAL_HEIGHT);
-    for (index=0u;index<ART_COUNT;++index) {
-        if(index==ART_CLOUDS)continue; /* Superseded four-sprite atlas. */
-        if (pal3_asset_load_image(assets,&front.art[index],front_art_names[index])!=PAL3_ASSET_OK) {
-            pal3_log_text("FRONTEND=ART_LOAD_FAILED");
-            pal3_log_text(front_art_names[index]);
-            goto done;
-        }
-    }
+    if (front_page_art(&front,FRONT_HOME)!=0) goto done;
     pal3_log_text("TITLE=OPEN");
     (void)pal3_audio_play_music(&front.audio,"PI01",-1);
     front.opened_ms=pal3_platform_time_ms();
@@ -441,7 +463,7 @@ int pal3_frontend_run(pal3_platform_t *platform,
                 front_load_slot=front.load_menu.ui_slot;
                 pal3_log_u32("TITLE_LOAD_SLOT=",front_load_slot);choice=1;break;
             }
-            if(command==PAL3_MENU_COMMAND_EXIT){choice=4;break;}
+            if(command==PAL3_MENU_COMMAND_EXIT)front.load_menu.open=0u;
             if(command==PAL3_MENU_COMMAND_EDGE_AA)front.config.edge_aa^=1u;
             if(command==PAL3_MENU_COMMAND_BILINEAR)front.config.bilinear_filter^=1u;
             if(command==PAL3_MENU_COMMAND_EDGE_AA || command==PAL3_MENU_COMMAND_BILINEAR)
@@ -470,22 +492,29 @@ int pal3_frontend_run(pal3_platform_t *platform,
             pal3_input_use_navigation(&reference);
             if (pal3_sce_vm_appraise_step(front.trial_vm,assets,front.trial,&reference)<=0) {
                 (void)front_restore_scene(&front,assets);
-                front_page(&front,FRONT_MINIGAMES,now);
+                front_page(&front,FRONT_HOME,now);
             }
         } else if (front.page==FRONT_SKI) {
             front.trial_actions|=actions;
             if (actions&PAL3_ACTION_MENU) back=1;
             if (now-front.update_ms>=33u && !back) {
                 pal3_input_state_t step_input=front.input;
-                front.update_ms=now;
+                u32 steps=0u;
                 step_input.pressed=front.trial_actions;
                 front.trial_actions=0u;
-                pal3_game_update(front.trial,assets,&step_input);
-                if (front.trial->sailing_reached_exit) back=1;
+                /* Run the original 30 Hz course independently of draw rate.
+                 * Bound recovery after an OS stall to avoid a large jump. */
+                while (now-front.update_ms>=33u && steps++<4u) {
+                    front.update_ms+=33u;
+                    pal3_game_update(front.trial,assets,&step_input);
+                    step_input.pressed=0u;
+                    if (front.trial->sailing_reached_exit) {back=1;break;}
+                }
+                if (now-front.update_ms>=33u)front.update_ms=now;
             }
             if (back) {
                 if (front_restore_scene(&front,assets)!=0) goto done;
-                front_page(&front,FRONT_MINIGAMES,now);
+                front_page(&front,FRONT_HOME,now);
             }
         } else if (back || (actions&(PAL3_ACTION_CANCEL|PAL3_ACTION_MENU))) {
             front.status="";

@@ -1299,7 +1299,12 @@ pal3_run_game(
             &renderer, pal3_asset_max_actor_vertices(assets)
         ) != 0)
         return 30;
-    if (pal3_game_init(&game, assets) != 0) {
+    /* After returning home, assets may still describe a different city.
+     * New-game/slot-load will install their own scene; do not require the
+     * M01 spawn to be walkable in the previously played map. */
+    if ((start_mode == PAL3_START_AUTOTEST
+            ? pal3_game_init(&game, assets)
+            : pal3_game_init_menu_trial(&game, assets)) != 0) {
         pal3_renderer_shutdown(&renderer);
         return 31;
     }
@@ -1812,8 +1817,7 @@ pal3_run_game(
         pending_logic_pressed |= input.pressed;
         pending_logic_released |= input.released;
         if (!menu.open && !game.combat.active &&
-            (input.pressed &
-             (PAL3_ACTION_CANCEL | PAL3_ACTION_MENU))) {
+            (input.pressed & PAL3_ACTION_MENU)) {
             if (vm.state == PAL3_SCE_VM_IDLE) {
                 pal3_menu_open(&menu, &input);
                 pal3_log_text("MENU=OPEN");
@@ -2004,6 +2008,7 @@ pal3_run_game(
         if (menu_exit_pending &&
             !input.raw_touch_down && input.raw_keys == 0u) {
             pal3_log_text("MENU_EXIT_INPUT_RELEASED=1");
+            return_to_title = 1;
             running = 0;
         }
 #if PAL3_DEFER_COMBO_DATA
@@ -2942,19 +2947,21 @@ int bda_main(void)
         pal3_log_u32("STORAGE_BENCH_RESULT=",pal3_asset_storage_benchmark());
     }
 #endif
-    asset_result = pal3_asset_bundle_load(&assets);
+    asset_result = pal3_asset_bundle_load_title(&assets);
     if (asset_result != PAL3_ASSET_OK) {
         pal3_log_text("ASSET_LOAD=FAILED");
         pal3_log_text(pal3_asset_result_text(asset_result));
         result = pal3_run_error(&platform, asset_result);
     } else {
         const char *title_status = "";
-        pal3_log_assets(&assets);
+        pal3_log_text("TITLE_ASSETS=READY");
         if (pal3_read_autotest_config(&autotest_probe)) {
             pal3_log_text("TITLE=BYPASS_AUTOTEST");
-            result = pal3_run_game(
-                &platform, &assets, PAL3_START_AUTOTEST
-            );
+            asset_result = pal3_asset_bundle_prepare_gameplay(&assets);
+            if (asset_result == PAL3_ASSET_OK) {
+                pal3_log_assets(&assets);
+                result = pal3_run_game(&platform, &assets, PAL3_START_AUTOTEST);
+            } else result = pal3_run_error(&platform, asset_result);
         } else {
             result = PAL3_RUN_RETURN_TITLE;
         }
@@ -2967,6 +2974,12 @@ int bda_main(void)
                     result = 0;
                     break;
                 }
+                asset_result = pal3_asset_bundle_prepare_gameplay(&assets);
+                if (asset_result != PAL3_ASSET_OK) {
+                    result = pal3_run_error(&platform, asset_result);
+                    break;
+                }
+                pal3_log_assets(&assets);
                 result = pal3_run_game(
                     &platform,
                     &assets,

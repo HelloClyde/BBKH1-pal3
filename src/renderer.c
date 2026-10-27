@@ -14,9 +14,11 @@
 #include "pal3_game_ui.h"
 #include "pal3_combat_ui.h"
 #include "pal3_accel.h"
-#if defined(PAL3_NORMALIZED_ACTOR_FACING) && PAL3_NORMALIZED_ACTOR_FACING
-#include "pal3_actor_pose.h"
+#include "pal3_ui_text.h"
+#if defined(H1PAL3_NATIVE) && PAL3_RETAIL_SKI_HUD
+#include "pal3_ski_ui_art.inc"
 #endif
+#include "pal3_actor_pose.h"
 #if PAL3_ACTOR_LOD
 static int pal3_camera_bounds_visible(const pal3_scene_info_t *,
     const pal3_game_t *,s32,s32,s32,s32,s32,s32,s32);
@@ -2225,7 +2227,7 @@ static void PAL3_RENDER_HOT pal3_camera_build(
                 ? -(s32)player->facing_x_q15 * 668 / 32768
                 : sailing_sign == 0 ? 444 : 0
         );
-        eye_y = (s32)player->world_y + 380;
+        eye_y = (s32)(skiing ? game->ski_camera_ground_y : player->world_y) + 380;
         eye_z = (player->world_z_q16 >> 16) + (
             skiing
                 ? -(s32)player->facing_z_q15 * 668 / 32768
@@ -4295,7 +4297,7 @@ static void pal3_draw_combat_target_pointer(
         for(index=0;index<(enemy?game->combat.enemy_count:game->combat.ally_count);++index){
             if(!(mask&(1u<<index)))continue;
             target=enemy?&game->combat.enemies[index]:&game->combat.allies[index];
-            if(pal3_project_world_point(assets->scene.info,game,target->world_x_q16>>16,target->world_y+150,target->world_z_q16>>16,&point))
+            if(pal3_project_world_point(assets->scene.info,game,target->world_x_q16>>16,target->world_y+pal3_game_combat_head_height(assets,target),target->world_z_q16>>16,&point))
                 pal3_draw_image_region(renderer,list_art,150u+(frame%6u)*24u,136u+(frame/6u)*32u,24u,32u,point.x-12,point.y-31);
         }
         return;
@@ -4321,7 +4323,7 @@ static void pal3_draw_combat_target_pointer(
             assets->scene.info,
             game,
             target->world_x_q16 >> 16,
-            (s32)target->world_y + 150,
+            (s32)target->world_y + pal3_game_combat_head_height(assets,target),
             target->world_z_q16 >> 16,
             &point
         )) {
@@ -6569,6 +6571,8 @@ int pal3_renderer_pick_ground(
     return best_distance != 0xffffffffu;
 }
 
+#include "pal3_field_hud.inc"
+
 static void pal3_draw_role_emote(
     pal3_renderer_t *renderer,
     const pal3_scene_info_t *scene_info,
@@ -6863,23 +6867,24 @@ static void pal3_draw_overlay(
         }
     }
     if (game->sailing_active && game->sailing_segment == 2u) {
-        const pal3_image_asset_t *time_background =
-            pal3_asset_find_portrait(assets, "SKITIME");
-        u32 collected = 0u;
-        u32 slot;
-        if (time_background)
-            pal3_draw_image(renderer, time_background, 0, 0);
-        for (slot = 0u; slot < 8u; ++slot)
-            if (game->ski_treasure_mask & (1u << slot))
-                ++collected;
-        pal3_draw_metric(
-            renderer, 47, 31, "", game->ski_elapsed_ticks / 30u
-        );
-        pal3_draw_metric(renderer, 42, 47, "GET:", collected);
-        pal3_draw_text(renderer, 266, 148,
-            PAL3_INPUT_HINT("Z=SPD", "A=SPD"), 0xffffu);
-        pal3_draw_text(renderer, 203, 230,
-            PAL3_INPUT_HINT("UP/X=JUMP", "UP/B=JUMP"), 0xffffu);
+        u32 elapsed=game->ski_elapsed_ticks/30u;
+        u32 seconds=elapsed<PAL3_SKI_TIME_LIMIT_SECONDS ? PAL3_SKI_TIME_LIMIT_SECONDS-elapsed : 0u;
+#if defined(H1PAL3_NATIVE) && PAL3_RETAIL_SKI_HUD
+        s32 left=(s32)PAL3_LOGICAL_WIDTH-72;
+        const pal3_image_asset_t *clock=&ski_ui_art[0];
+        const pal3_image_asset_t *tens=&ski_ui_art[1u+seconds/10u];
+        const pal3_image_asset_t *ones=&ski_ui_art[1u+seconds%10u];
+        renderer->ui_reference=0u;
+        pal3_renderer_front_image(renderer,clock,0,0,clock->info->width,clock->info->height,left,0,255u,0);
+        pal3_renderer_front_image(renderer,tens,0,0,tens->info->width,tens->info->height,left+29,10,255u,0);
+        pal3_renderer_front_image(renderer,ones,0,0,ones->info->width,ones->info->height,left+29,24,255u,0);
+        pal3_ui_text_fit(renderer,"Z：加速  上方向键/X：跳跃  M：返回主菜单",81,258,320,0x0000u,0u);
+        pal3_ui_text_fit(renderer,"Z：加速  上方向键/X：跳跃  M：返回主菜单",80,257,320,0xffffu,0u);
+        renderer->ui_reference=1u;
+#else
+        pal3_draw_utf8_line(renderer,font,"倒计时",250,8,0xffffu);
+        pal3_draw_metric(renderer,286,22,"",seconds);
+#endif
     }
     if (game->hazard_flash_ticks != 0u) {
         renderer->ui_reference = 0u;
@@ -7615,6 +7620,7 @@ void pal3_renderer_render(
 #endif
         }
       }
+      pal3_draw_destination(renderer,assets,game);
       pal3_draw_effect_placeholders(
           renderer, &assets->scene, game
       );
@@ -7653,6 +7659,11 @@ void pal3_renderer_render(
     );
     renderer->ui_reference = 0u;
     pal3_draw_field_hints(renderer,assets,game);
+#if defined(H1PAL3_NATIVE) && PAL3_FIELD_COMPASS
+    if (!game->combat.active && !game->sailing_active &&
+        (!menu || !menu->open) && vm->state==PAL3_SCE_VM_IDLE)
+        pal3_draw_compass(renderer,game);
+#endif
     metrics->ui_ms = pal3_platform_time_ms() - ui_start;
     pal3_draw_fade(
         renderer, game->fade_alpha, game->fade_white
@@ -7663,7 +7674,7 @@ void pal3_renderer_render(
             renderer, assets, game, menu, rotation, edge_aa,
             bilinear_filter
         );
-    if(!game->combat.active)pal3_draw_fps(renderer, metrics->fps);
+    if(!game->combat.active && !game->sailing_active)pal3_draw_fps(renderer, metrics->fps);
     metrics->render_ms = pal3_platform_time_ms() - start;
 }
 

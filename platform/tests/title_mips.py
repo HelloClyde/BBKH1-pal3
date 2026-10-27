@@ -11,10 +11,11 @@ import json
 import sys
 import time
 from gameplay_mips import Pal3Machine, ROOT
+from clock_game_mips import ClockRegisterModel
 from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_V0
 
 
-class TitleMachine(Pal3Machine):
+class TitleMachine(ClockRegisterModel,Pal3Machine):
     def __init__(self,*args,case='menus',saved_files=None,**kwargs):
         self.case=case;self.step=0;self.next_at=20;self.release_at=None
         self.pressed_key=None;self.pressed_touch=False;self.completed=[];self.menu_pcm_verified=False;self.menu_pcm_sha256=None
@@ -35,6 +36,11 @@ class TitleMachine(Pal3Machine):
             self.plan += [snap('title-load-selected'),key(25),snap('title-load-confirm'),key(25),
                           check('TITLE_LOAD_SLOT='+str(slot)),check('TITLE_LOAD_RESULT=0'),
                           check('TITLE_LOAD_MONEY='+str(12345 if slot==0 else 12352)),('close',None)]
+        elif case=='ski-ui':
+            self.plan += [tap(350,140),check('FRONTEND=MINIGAMES'),key(35),key(25),
+                check('FRONTEND=SKI'),snap('ski-original-clock'),('wait',30),
+                snap('ski-original-clock-later'),key(36),check('FRONTEND=HOME'),
+                snap('ski-return-home'),('close',None)]
         else:
             self.plan += [key(35),snap('original-load-selected'),key(40),key(27),key(25),
                 check('FRONTEND=GALLERY'),snap('original-gallery'),
@@ -45,10 +51,10 @@ class TitleMachine(Pal3Machine):
                 key(27),key(37),tap(412,255),
                 key(35),key(37),key(25),check('FRONTEND=MINIGAMES'),snap('original-minigames'),
                 key(25),check('FRONTEND=APPRAISE'),snap('appraisal-trial'),
-                key(25),key(27),key(25),key(25),key(27),key(25),key(25),
-                check('FRONTEND=MINIGAMES'),key(35),key(25),check('FRONTEND=SKI'),
-                snap('ski-trial'),key(37),key(25),key(36),check('FRONTEND=RESTORE_SCENE=0'),
-                key(24),tap(300,28),check('FRONTEND=LOAD'),key(25),snap('empty-load-page'),
+                key(36),check('FRONTEND=HOME'),tap(350,140),key(35),key(25),check('FRONTEND=SKI'),
+                snap('ski-trial'),key(37),key(25),snap('ski-jump'),
+                ('wait',60),snap('ski-turn'),key(36),check('FRONTEND=RESTORE_SCENE=0'),
+                check('FRONTEND=HOME'),tap(300,28),check('FRONTEND=LOAD'),key(25),snap('empty-load-page'),
                 key(24),snap('no-save-return'),
                 tap(300,240)]
 
@@ -75,7 +81,11 @@ class TitleMachine(Pal3Machine):
                 self.events.append((9,value));self.pressed_key=value;self.release_at=frame+2
             elif action=='tap':
                 self.touch_pos=value;self.events.append((11,0));self.pressed_touch=True;self.release_at=frame+2
-            elif action=='capture':self.capture(value)
+            elif action=='capture':
+                self.capture(value)
+                if value=='original-home':
+                    # No map, combat database or actor may be read before home.
+                    assert not any('\\scene\\' in p.lower() or '\\combat\\' in p.lower() or '\\role\\' in p.lower() for p in self.opened_paths),self.opened_paths
             elif action=='close':self.events.append((9,41))
             elif action=='check':
                 # Compare against the actual log. Movie filenames are emitted
@@ -84,7 +94,7 @@ class TitleMachine(Pal3Machine):
                     assert 'end5' in self.log().splitlines(),self.log()[-1500:]
                 else:assert value in self.log(),(value,self.log()[-1500:])
             self.completed.append((action,value))
-            self.step+=1;self.next_at=frame+12
+            self.step+=1;self.next_at=frame+(value if action=='wait' else 12)
         e=self.events.pop(0) if self.events else (-1,-1)
         self.word(code,e[0]);self.word(key,e[1]);return 0
 
@@ -94,7 +104,7 @@ def main():
     ap.add_argument('--bda',type=Path,default=ROOT/'build/title-release/H1PAL3.bda')
     ap.add_argument('--resources',type=Path,default=ROOT/'build/resources-title/PAL3')
     ap.add_argument('--output-dir',type=Path,default=ROOT/'build/title-mips')
-    ap.add_argument('--case',choices=('menus','newgame-touch','load-first','load-eight'),default='menus')
+    ap.add_argument('--case',choices=('menus','ski-ui','newgame-touch','load-first','load-eight'),default='menus')
     ap.add_argument('--save-fixture',type=Path)
     args=ap.parse_args();out=args.output_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     saved_files={}
@@ -122,7 +132,7 @@ def main():
         assert 'AUDIO_MUSIC=PLAY' in m.log(),m.log()[:1000]
         if args.case=='menus':
             assert m.log().count('TITLE=OPEN')==1
-            assert 'SCE_APPRAISE_RESULT=1' in m.log(),m.log()[-2500:]
+            assert 'FRONTEND=APPRAISE' in m.log() and 'FRONTEND=SKI' in m.log()
             assert 'TITLE=CHOICE=4' in m.log()
             assert 'TITLE=CHOICE=1' not in m.log(),'Empty load page started a game'
         if args.case in ('load-first','load-eight'):

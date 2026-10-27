@@ -389,7 +389,7 @@ int pal3_combat_ui_draw(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pa
 void pal3_combat_ui_feedback(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pal3_game_t *g,const pal3_combatant_t *p,const pal3_combat_feedback_t *f)
 {
     s32 x,y;u32 i,n=0;
-    if(!battle_ui.ready || !f->ticks || !pal3_game_combat_point(g,a,p,145,&x,&y))return;
+    if(!battle_ui.ready || !f->ticks || !pal3_game_combat_point(g,a,p,pal3_game_combat_head_height(a,p),&x,&y))return;
     y-=(s32)((PAL3_COMBAT_FEEDBACK_DURATION-f->ticks)/3u);x-=12;
     if(f->flags&PAL3_COMBAT_FEEDBACK_MISS){text(r,"回避",x,y,0xffffu);y-=12;}
     if(f->flags&PAL3_COMBAT_FEEDBACK_CRITICAL){text(r,"暴击",x,y-13,0xffe0u);}

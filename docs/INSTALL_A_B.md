@@ -1,6 +1,6 @@
 # H1 A / B 盘安装
 
-从 [v0.1.0-alpha.2 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载 `program.zip`、`resources.zip` 和可选的 `actor-lod.zip`（文件名含版本前缀），先核对 `RUNTIME-SHA256SUMS.txt`。源代码 ZIP 不包含运行资源。
+从 [v0.1.0-alpha.3 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.3) 下载 `program.zip` 或 `H1PAL3.bda`，核对 `PROGRAM-SHA256SUMS.txt`。首次安装还需从 [v0.1.0-alpha.2](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载 `resources.zip` 和可选的 `actor-lod.zip`，核对该页 `RUNTIME-SHA256SUMS.txt`（压缩包文件名均含版本前缀）。已有完整 v0.1.0-alpha.2 资源时仅替换 BDA，无需重新传输资源包。源代码 ZIP 不包含运行资源。
 
 | 文件 | 解压位置 | 结果 |
 | --- | --- | --- |
@@ -16,6 +16,6 @@
 
 存档 `PAL3S000.DAT`…`PAL3S019.DAT`、缩略图 `PAL3P*.DAT` 与配置 `PAL3CFG.DAT` 仍在 A 盘根目录，不会跟随资源盘移动。运行附件没有个人存档或配置，升级不会要求删除这些文件。
 
-刷新设备桌面后启动。W/S/A/D 移动、方向键转镜头、触摸地面寻路，M 菜单，Enter/Z/空格确认，Esc/X 返回，机身返回键退出。默认新配置音量 10%。
+刷新设备桌面后启动。W/S/A/D 移动、方向键转镜头、触摸地面寻路并显示目的地；点击左下角司南恢复镜头。M 菜单，Enter/Z/空格确认，Esc/X 取消；游戏菜单和小游戏的退出返回标题，机身返回键退出应用。滑雪使用 Z 加速、上方向键/X 跳跃、M 返回标题。默认新配置音量 10%。
 
 本版已修复首次保存失败及随后读档返回标题的问题；旧版已产生的缺失主记录存档不能恢复丢失进度。A/B 行为已用确切完整 BDA 的文件系统模型验证；设备上已有 B 盘资源和存读档真机证据，未把模型结果冒充新的 A/B 真机矩阵或帧率测试。

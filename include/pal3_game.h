@@ -78,6 +78,7 @@
 #define PAL3_SKI_EVENT_TREASURE_LAST 0x17u
 #define PAL3_SKI_EVENT_BALL_START 0x20u
 #define PAL3_SKI_REWARD_COUNT 3u
+#define PAL3_SKI_TIME_LIMIT_SECONDS 59u
 #define PAL3_SKI_REWARD_SLOT(seed, index) \
     (((u32)(seed) + (u32)(index) * 3u - \
       ((u32)(index) >> 1u)) & 7u)
@@ -804,6 +805,10 @@ typedef struct pal3_game {
     u8 effect_active;
     s16 climb_start_y;
     s16 climb_target_y;
+    /* Presentation-only state; never serialized into saves. */
+    s16 ski_camera_ground_y;
+    u8 touch_destination_active;
+    u32 combat_overview_roster;
 } pal3_game_t;
 
 extern const s16 g_pal3_sine_q15[16];

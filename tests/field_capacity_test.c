@@ -43,6 +43,8 @@ const char *pal3_asset_combat_string(const pal3_asset_bundle_t *a, u32 offset)
 { (void)a; (void)offset; return ""; }
 const pal3_actor_asset_t *pal3_asset_default_actor_clip(const pal3_asset_bundle_t *a, u16 id)
 { (void)a; (void)id; return 0; }
+const pal3_actor_asset_t *pal3_asset_find_actor_clip(const pal3_asset_bundle_t *a,u16 id,const char *action)
+{ (void)a;(void)id;(void)action;return 0; }
 pal3_asset_result_t pal3_asset_bundle_load_actor_clip(pal3_asset_bundle_t *a, u16 id, const char *action)
 { (void)a; (void)id; (void)action; return PAL3_ASSET_ERR_CONTENT; }
 u8 pal3_asset_combat_level_for_experience(const pal3_asset_bundle_t *a, u32 experience)

@@ -6,7 +6,7 @@ Git 源码树收录引擎源码、转换工具和验证说明；完整 BDA、主
 
 ## 快速开始
 
-从 [v0.1.0-alpha.2 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载程序包、主资源包和可选 LOD。`program.zip` 解压到 A 盘根目录；`resources.zip` 整包解压到 A 或 B 盘根目录，可选 `actor-lod.zip` 解压到同一资源盘。具体目录、容量和校验见 [A/B 安装说明](docs/INSTALL_A_B.md)。下列本地构建会生成 `dist/仙剑3.bda`；CI 生成的 source-only ZIP 不含游戏数据。
+从 [v0.1.0-alpha.3 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.3) 下载最新程序包，主资源包和可选 LOD 使用 [v0.1.0-alpha.2 的资源附件](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2)。`program.zip` 解压到 A 盘根目录；`resources.zip` 整包解压到 A 或 B 盘根目录，可选 `actor-lod.zip` 解压到同一资源盘。已有完整 v0.1.0-alpha.2 资源时只需更新程序。具体目录、容量和校验见 [A/B 安装说明](docs/INSTALL_A_B.md)。下列本地构建会生成 `dist/仙剑3.bda`；CI 生成的 source-only ZIP 不含游戏数据。
 
 ```powershell
 git submodule update --init sdk
@@ -23,7 +23,7 @@ python sdk/scripts/extract_bda_icons.py dist/仙剑3.bda -o build/icons
 
 程序复制到内置存储 `A:\应用\程序\仙剑3.bda`，刷新设备桌面后启动。完整配套资源放在 A 或 B 盘的 `应用\数据\游戏\PAL3\`，其中包含 `manifest.p3m`、`PAL3.PAK`、音频、影片及可选 `PAL3LOD.PAK`；B 盘目录有 manifest 时整套优先读 B，不拼接另一盘的文件。**仅复制 BDA 不能运行游戏。** 主资源约 583 MiB，可选 LOD 约 83 MiB，合计约 665.8 MiB；A 盘空闲不足时使用 B。转换工具在 `tools/` 与 `tools/legacy_assets/`，原始、转换后的数据均须自行保留。
 
-操作：W/S/A/D 移动，方向键旋转/俯仰镜头，点击地面寻路；Enter/Z/空格确认，Esc/X 返回，M 打开菜单，机身返回键退出。菜单和战斗可用方向键及触摸。音乐、音效默认 10%，已有配置保持用户设置。
+操作：W/S/A/D 移动，方向键旋转/俯仰镜头，点击地面寻路并显示目的地；左下角司南显示方向，点击可恢复镜头。Enter/Z/空格确认，Esc/X 返回或取消，场景中仅 M 唤起菜单。游戏菜单的退出和小游戏退出返回主菜单；在主菜单离开游戏或按机身返回键退出应用。菜单和战斗可用方向键及触摸。音乐、音效默认 10%，已有配置保持用户设置。
 
 存档在 A 盘根目录：20 个 `PAL3S000.DAT`…`PAL3S019.DAT`，缩略图为相应 `PAL3P*.DAT`；配置 `PAL3CFG.DAT`。升级前保留这些文件。已修复首次保存时 H1 拒绝 EOF 外定位的问题；此前只有 5,792 字节且没有主记录的未完成档无法自动恢复进度。
 
@@ -31,7 +31,7 @@ python sdk/scripts/extract_bda_icons.py dist/仙剑3.bda -o build/icons
 
 ## 截图
 
-以下均为物理 H1 的 480×272 截图，不是宣传效果图。标题来自本项目同界面版本；存档菜单和读取场景来自本次修复 BDA 的显式 M06 测试初始状态，不是用户的实际进度。静止 FPS 不代表移动性能。画面中的游戏素材权利归原权利人，不纳入源码许可证。
+以下均为此前已验证版本在物理 H1 上的 480×272 截图，保留作界面参考。存档菜单和读取场景采用显式 M06 测试初始状态，不是用户的实际进度。静止 FPS 不代表移动性能。本次交互、滑雪和战斗取景检查见[交互修复验证](docs/INTERACTION_FIXES.md)。画面中的游戏素材权利归原权利人，不纳入源码许可证。
 
 ![H1 原版素材标题页](docs/screenshots/title.png)
 ![H1 保存成功及实际缩略图](docs/screenshots/save-menu.png)

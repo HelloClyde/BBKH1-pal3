@@ -10,6 +10,8 @@
 #include "pal3_renderer.h"
 #include "pal3_combat_ui.h"
 #include "pal3_viewport.h"
+#include "pal3_actor_pose.h"
+#include "pal3_field_hud.h"
 #include "npc_ai_data.inc"
 
 #define PAL3_START_X_Q16 (676 * 65536)
@@ -658,10 +660,19 @@ static void pal3_game_ski_place_at_index(
     game->player.world_x_q16 = (s32)point->x * 65536;
     game->player.world_z_q16 = (s32)point->z * 65536;
     game->player.world_y = point->y;
-    game->player.facing_x_q15 =
-        g_pal3_sine_q15[point->facing_index & 15u];
-    game->player.facing_z_q15 =
-        g_pal3_cosine_q15[point->facing_index & 15u];
+    game->ski_camera_ground_y = point->y;
+    /* Rounded 16-way headings alternate at their boundary (e.g. samples
+     * 91/92). A 160-unit course tangent keeps board and camera continuous. */
+    {
+        u32 first = index > 8u ? index-8u : 0u;
+        u32 last = index+8u < scene->ski_path_count ? index+8u : scene->ski_path_count-1u;
+        s32 fx, fz;
+        pal3_actor_unit_facing(
+            (s16)(scene->ski_path[last].x-scene->ski_path[first].x),
+            (s16)(scene->ski_path[last].z-scene->ski_path[first].z), &fx, &fz);
+        game->player.facing_x_q15 = (s16)fx;
+        game->player.facing_z_q15 = (s16)fz;
+    }
 }
 
 static void pal3_game_ski_update(
@@ -674,6 +685,14 @@ static void pal3_game_ski_update(
     u32 old_index = game->ski_path_index;
     u32 next_index;
     u32 index;
+    if (game->ski_elapsed_ticks >= PAL3_SKI_TIME_LIMIT_SECONDS*30u-1u) {
+        game->ski_elapsed_ticks=(u16)(PAL3_SKI_TIME_LIMIT_SECONDS*30u);
+        game->ski_failed=1u;
+        game->ski_treasure_mask=0u;
+        game->sailing_reached_exit=1u;
+        game->player.moving=0u;
+        return;
+    }
     if (old_index + 1u >= scene->ski_path_count) {
         game->sailing_reached_exit = 1u;
         game->player.moving = 0u;
@@ -696,8 +715,10 @@ static void pal3_game_ski_update(
         game->ski_boost_ticks = 0u;
         step = 0u;
     } else if (game->ski_boost_ticks != 0u) {
-        if (game->ski_boost_ticks & 1u)
-            ++step;
+        /* The restored 59-second limit needs sustained acceleration to
+         * finish the complete 2709-sample retail course. The old alternating
+         * 1/2-sample boost could not reach the exit even with perfect input. */
+        step=2u;
         --game->ski_boost_ticks;
     }
     next_index = old_index + step;
@@ -3210,6 +3231,7 @@ void pal3_game_scene_changed(
 {
     if (!game || !assets)
         return;
+    game->touch_destination_active=0u;
     bda_memset(game->npcs, 0, sizeof(game->npcs));
     game->player.collision_disabled = 0u;
     game->npc_count = 0u;
@@ -5196,6 +5218,7 @@ static void pal3_game_script_path_clear(pal3_game_t *game)
 {
     if (!game)
         return;
+    game->touch_destination_active = 0u;
     game->script_path_active = 0u;
     game->script_path_async_active = 0u;
     game->script_path_count = 0u;
@@ -9324,20 +9347,22 @@ static u8 pal3_combat_next_alive(
     return (u8)current;
 }
 
-/* Fit complete idle loops at every retail formation position. Individual
+/* Fit complete idle loops at occupied retail formation positions. Individual
  * camera-space corners retain the correlation between height and depth;
  * fitting one combined 3D box needlessly makes all the characters tiny. */
 static u32 pal3_combat_camera_points(
     const pal3_game_t *game, const pal3_asset_bundle_t *assets,
-    u16 model, int ally, s32 points[][3], u32 count)
+    u16 model, const pal3_combatant_t *actor, int ally, s32 points[][3], u32 count)
 {
     const pal3_actor_asset_t *clip = pal3_asset_find_actor_clip(
         assets, model, ally ? "Z04" : "Z1");
     const pal3_combat_position_disk_t *positions = ally
         ? assets->combat.formation->ally : assets->combat.formation->enemy;
     s32 low[3] = {-24, 0, -24}, high[3] = {24, 160, 24};
-    s32 facing = ally ? -23170 : 23170;
-    u32 i, axis, corner, slot;
+    s32 fx=actor->facing_x_q15,fz=actor->facing_z_q15;
+    u32 slot=actor->slot;
+    u32 i, axis, corner;
+    if (slot>=PAL3_FORMATION_POSITION_COUNT)return count;
     if (!clip) clip = pal3_asset_default_actor_clip(assets, model);
     if (clip && clip->info && clip->frames &&
         clip->info->vertex_count && clip->info->frame_count) {
@@ -9351,17 +9376,21 @@ static u32 pal3_combat_camera_points(
                 if (p[axis]>high[axis]) high[axis]=p[axis];
             }
         }
-        if (high[1]<160) high[1]=160; /* Include target/feedback anchors. */
+        /* Target/feedback anchors follow the real head, not a 160-unit
+         * placeholder taller than most actors on the H1. */
+        high[1]+=8;
         if (low[1]>0) low[1]=0;
     }
     for (axis=0u;axis<3u;++axis) { low[axis]-=4;high[axis]+=4; }
-    for (slot=0u;slot<PAL3_FORMATION_POSITION_COUNT;++slot) {
+    /* Fit this occupied slot only; empty positions must not zoom a
+     * one-on-one fight out to the full six-position formation. */
+    {
         for (corner=0u;corner<8u;++corner) {
             s32 x=corner&1u?high[0]:low[0];
             s32 y=corner&2u?high[1]:low[1];
             s32 z=corner&4u?high[2]:low[2];
-            s32 wx=(positions[slot].x_q16>>16)+(x+z)*facing/32768;
-            s32 wz=(positions[slot].z_q16>>16)+(-x+z)*facing/32768;
+            s32 wx=(positions[slot].x_q16>>16)+(x*fz+z*fx)/32768;
+            s32 wz=(positions[slot].z_q16>>16)+(-x*fx+z*fz)/32768;
             wx-=game->camera_eye_x_q16>>16;
             y-=game->camera_eye_y_q16>>16;
             wz-=game->camera_eye_z_q16>>16;
@@ -9391,8 +9420,8 @@ static int pal3_combat_camera_fit(
     s32 low_x=-32768,low_y=-32768,high_x=32767,high_y=32767;
     const s32 left=124*(s32)PAL3_LOGICAL_WIDTH/480;
     const s32 right=468*(s32)PAL3_LOGICAL_WIDTH/480;
-    const s32 top=64*(s32)PAL3_LOGICAL_HEIGHT/272;
-    const s32 bottom=210*(s32)PAL3_LOGICAL_HEIGHT/272;
+    const s32 top=56*(s32)PAL3_LOGICAL_HEIGHT/272;
+    const s32 bottom=216*(s32)PAL3_LOGICAL_HEIGHT/272;
     u32 i;
     for (i=0u;i<count;++i) {
         s32 z=points[i][2];
@@ -9413,11 +9442,46 @@ static int pal3_combat_camera_fit(
     return 1;
 }
 
+s32 pal3_game_combat_head_height(const pal3_asset_bundle_t *assets,
+    const pal3_combatant_t *actor)
+{
+    const pal3_actor_asset_t *clip;
+    s32 height=96;
+    if (!assets || !actor)return height;
+    clip=pal3_asset_find_actor_clip(assets,actor->model_actor_id,"Z04");
+    if (!clip)clip=pal3_asset_find_actor_clip(assets,actor->model_actor_id,"Z1");
+    if (!clip)clip=pal3_asset_default_actor_clip(assets,actor->model_actor_id);
+    if (!clip || !clip->info || !clip->frames)return height;
+#if PAL3_ACTOR_LOD
+    height=clip->lod_high[1];
+#else
+    height=0;
+    for (u32 i=0u;i<clip->info->frame_count*clip->info->vertex_count;++i)
+        if (clip->frames[i].y>height)height=clip->frames[i].y;
+#endif
+    return height>16 ? height+8 : 24;
+}
+
+static u32 pal3_combat_roster_key(const pal3_combat_t *combat)
+{
+    u32 key=2166136261u;
+    for (u32 side=0u;side<2u;++side) {
+        const pal3_combatant_t *actors=side ? combat->enemies:combat->allies;
+        u32 count=side ? combat->enemy_count:combat->ally_count;
+        key=(key^count)*16777619u;
+        for (u32 i=0u;i<count;++i) {
+            key=(key^actors[i].model_actor_id)*16777619u;
+            key=(key^actors[i].slot)*16777619u;
+        }
+    }
+    return key;
+}
+
 static void pal3_combat_set_camera(pal3_game_t *game,
     const pal3_asset_bundle_t *assets)
 {
     s32 points[(PAL3_COMBAT_ALLY_CAPACITY+PAL3_COMBAT_ENEMY_CAPACITY+1u)*
-        PAL3_FORMATION_POSITION_COUNT*8u][3];
+        8u][3];
     s32 center[2],candidate[2];
     s32 low=1,high,best=1;
     u32 count=0u,i;
@@ -9439,15 +9503,15 @@ static void pal3_combat_set_camera(pal3_game_t *game,
     if (!assets || !assets->scene.info || !assets->combat.formation) return;
     for (i=0u;i<game->combat.ally_count;++i)
         count=pal3_combat_camera_points(game,assets,
-            game->combat.allies[i].model_actor_id,1,points,count);
+            game->combat.allies[i].model_actor_id,&game->combat.allies[i],1,points,count);
     for (i=0u;i<game->combat.enemy_count;++i) {
         const pal3_combatant_t *enemy=&game->combat.enemies[i];
         count=pal3_combat_camera_points(game,assets,
-            enemy->model_actor_id,0,points,count);
+            enemy->model_actor_id,enemy,0,points,count);
         if (enemy->actor_id==738u && !second_form) {
             const pal3_combat_actor_disk_t *form=pal3_asset_find_combat_actor(assets,739u);
             u16 model=pal3_combat_model_actor_id(assets,form);
-            if (model) count=pal3_combat_camera_points(game,assets,model,0,points,count);
+            if (model) count=pal3_combat_camera_points(game,assets,model,enemy,0,points,count);
             second_form=1;
         }
     }
@@ -9468,6 +9532,7 @@ static void pal3_combat_set_camera(pal3_game_t *game,
     game->combat.overview_focal_length=(u16)best;
     game->combat.overview_center_x=(s16)center[0];
     game->combat.overview_center_y=(s16)center[1];
+    game->combat_overview_roster=pal3_combat_roster_key(&game->combat);
 }
 
 int pal3_game_combat_begin(
@@ -14564,7 +14629,7 @@ static u8 pal3_battle_pick(const pal3_game_t *g,const pal3_asset_bundle_t *a,s32
     const pal3_combat_t *c=&g->combat;u32 i,count=enemy?c->enemy_count:c->ally_count;u8 best=255u;s32 distance=0x7fffffff;
     if(!enemy && y>=223){u32 step=c->ally_count>=5u?96u:128u;i=(u32)x/step;if(i<count)return (u8)i;}
     for(i=0;i<count;++i){const pal3_combatant_t *p=enemy?&c->enemies[i]:&c->allies[i];s32 px,py,tx,ty,w,d;
-        if(p->escaped || (enemy && !p->alive) || !pal3_game_combat_point(g,a,p,0,&px,&py) || !pal3_game_combat_point(g,a,p,160,&tx,&ty))continue;
+        if(p->escaped || (enemy && !p->alive) || !pal3_game_combat_point(g,a,p,0,&px,&py) || !pal3_game_combat_point(g,a,p,pal3_game_combat_head_height(a,p),&tx,&ty))continue;
         w=(py-ty)/3;if(w<12)w=12;if(w>48)w=48;
         if(!pal3_battle_hit(x,y,px-w,ty-8,w*2,py-ty+16))continue;
         d=(x-px)*(x-px)+(y-(py+ty)/2)*(y-(py+ty)/2);if(d<distance){best=(u8)i;distance=d;}
@@ -14659,6 +14724,11 @@ void pal3_game_combat_update(
         return;
     if (combat->presentation_error)
         return;
+    /* Summons and formation shuffles can change the occupied bounds. Do not
+     * interfere with authored combo camera playback or ordinary attack motion. */
+    if (combat->combo_pending!=1u &&
+        game->combat_overview_roster!=pal3_combat_roster_key(combat))
+        pal3_combat_set_camera(game,assets);
 #ifdef H1PAL3_NATIVE
     native_input=*input;pal3_battle_native_input(game,assets,&native_input);input=&native_input;
 #endif
@@ -15966,6 +16036,13 @@ static void pal3_game_touch_run_to(
     s32 target_z;
     s32 delta_x;
     s32 delta_z;
+#ifdef H1PAL3_NATIVE
+    if (pal3_abs_s32((s32)input->pointer_x-PAL3_COMPASS_CENTER_X)<PAL3_COMPASS_TOUCH_RADIUS &&
+        pal3_abs_s32((s32)input->pointer_y-PAL3_COMPASS_CENTER_Y)<PAL3_COMPASS_TOUCH_RADIUS && !game->sailing_active) {
+        pal3_game_camera_default(game);
+        return;
+    }
+#endif
 #ifndef H1PAL3_NATIVE
     if ((input->pointer_x <= 118u && input->pointer_y >= 124u) ||
         (input->pointer_x >= 198u && input->pointer_y >= 150u) ||
@@ -15980,10 +16057,11 @@ static void pal3_game_touch_run_to(
         if (pal3_renderer_pick_ground(
                 assets, game, input->pointer_x, input->pointer_y,
                 &target_x, &target_z
-            ))
-            (void)pal3_game_role_move_to_start(
-                game, assets, 0, target_x, target_z, 1
-            );
+            )) {
+            if (pal3_game_role_move_to_start(
+                    game, assets, 0, target_x, target_z, 1) == 0)
+                game->touch_destination_active = 1u;
+        }
         return;
     }
     if (pal3_nav_world_to_cell(

@@ -7,10 +7,11 @@ import subprocess
 import sys
 import time
 from gameplay_mips import Pal3Machine, ROOT
+from clock_game_mips import ClockRegisterModel
 from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_V0
 
 
-class TouchWalkMachine(Pal3Machine):
+class TouchWalkMachine(ClockRegisterModel,Pal3Machine):
     def __init__(self,*args,**kwargs):
         self.last_stage=None;self.test_keys=set();self.test_touch=False;self.stages=set()
         super().__init__(*args,**kwargs)
@@ -23,8 +24,8 @@ class TouchWalkMachine(Pal3Machine):
             self.events.extend((10,k) for k in sorted(self.test_keys-wanted))
             self.events.extend((9,k) for k in sorted(wanted-self.test_keys))
             self.test_keys=wanted
-            if stage==1:
-                x,y=struct.unpack('<2i',self.read(self.meta['symbols']['pal3_touch_walk_evidence'],8))
+            if stage in (1,4):
+                x,y=(48,224) if stage==4 else struct.unpack('<2i',self.read(self.meta['symbols']['pal3_touch_walk_evidence'],8))
                 self.touch_pos=(x,y)
                 self.events.append((11,0));self.test_touch=True
             elif self.test_touch:
@@ -53,7 +54,7 @@ def main():
         result=struct.unpack('<I',machine.read(machine.meta['symbols']['pal3_touch_walk_result'],4))[0]
         assert machine.finished and result==0x600d,('probe failed',result)
         assert machine.uc.reg_read(UC_MIPS_REG_V0)==0
-        assert machine.stages=={0,1,2,3}
+        assert machine.stages=={0,1,2,3,4}
         assert not machine.allocations and not machine.handles and not machine.gui_active
     except Exception as error:failure=str(error)
     fields=('screen_x','screen_y','target_nav_x','target_nav_z','arrival_world_x_q16',
@@ -64,7 +65,11 @@ def main():
             'hardware_verified':False,'natural_playthrough':False,
             'checks':['screen click starts path and reaches selected navigation point',
                       'physical arrow turns camera without cancelling click path',
-                      'physical W takes over click path without turning camera'],
+                      'physical W takes over click path without turning camera',
+                      'destination persists through camera turns, clears on arrival or WASD',
+                      'compass touch resets camera without creating a movement path',
+                      'complete retail ski course can finish within 59 seconds with boost/jump',
+                      'ski countdown expiry fails and clears unbanked treasures'],
             'evidence':dict(zip(fields,evidence)),'seconds':round(time.monotonic()-machine.started,2)}
     (out/'verification.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(report,indent=2))

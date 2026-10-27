@@ -38,7 +38,7 @@ def main():
         args.private_ui=prepare(ROOT/'build/ci-ui')
         args.icon=ROOT/'build/ci-ui/no-retail-icon.png'
         if not args.no_dist:parser.error('--ci-fixtures requires --no-dist')
-    for name in ('pal3_menu_font.inc','pal3_title_cloud_art.inc','pal3_game_ui_assets.inc','pal3_combat_ui_assets.inc','pal3_ui_monsters.inc'):
+    for name in ('pal3_menu_font.inc','pal3_title_cloud_art.inc','pal3_field_art.inc','pal3_ski_ui_art.inc','pal3_game_ui_assets.inc','pal3_combat_ui_assets.inc','pal3_ui_monsters.inc'):
         if not (args.private_ui/name).is_file():parser.error('Missing private UI: run tools/generate_private_ui.py with your licensed install, or select --ci-fixtures --no-dist')
     source_dir, sdk, tc, build = (p.resolve() for p in (args.source_dir, args.sdk, args.toolchain, args.output_dir))
     sources = sorted(args.source or (p for p in source_dir.rglob('*.c') if 'runtime' not in p.relative_to(source_dir).parts and p.name != 'platform_bbk.c'))
