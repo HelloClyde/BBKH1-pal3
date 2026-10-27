@@ -13,10 +13,9 @@ from unicorn import UC_HOOK_MEM_READ,UC_HOOK_MEM_WRITE,UC_HOOK_CODE
 from unicorn.mips_const import UC_MIPS_REG_CP0_STATUS
 Original=scenarios.ScenarioMachine
 
-class ClockMachine(Original):
-    instance=None
+class ClockRegisterModel:
     def __init__(self,*args,**kwargs):
-        super().__init__(*args,**kwargs);ClockMachine.instance=self
+        super().__init__(*args,**kwargs)
         self.clock_regs=dict(BASE);self.clock_pending=False;self.clock_polls=0;self.clock_writes=[]
         self.initial_cp0=self.uc.reg_read(UC_MIPS_REG_CP0_STATUS)
         self.map_dimensions=[]
@@ -59,25 +58,33 @@ class ClockMachine(Original):
             else:value|=r[a]&0x400
         r[a]=value
 
-scenarios.ScenarioMachine=ClockMachine
-if '--scenario' in sys.argv:
-    sys.argv.remove('--scenario')
-    scenarios.main()
-else:
-    runpy.run_path(str(HERE/'actor_lod_mips.py'),run_name='__main__')
-m=ClockMachine.instance
-values=list(struct.unpack('<52I',m.read(m.meta['symbols']['h1_clock_stats'],208)))
-assert values[0]==0x48434c4b and values[1]==408 and values[2]==2 and values[3]==0,values
-assert values[8:19]==values[41:52],values
-assert m.uc.reg_read(UC_MIPS_REG_CP0_STATUS)==m.initial_cp0
-assert not m.audio_active and not m.audio_queue and not m.allocations and not m.handles
-result=dict(ok=True,scope='full normal game with register model, not physical clock/stability/FPS',
-    bda_sha256=m.meta['sha256'],clock_stats=values,mmio_writes=m.clock_writes,
-    native_pcm_quiescent_during_both_transitions=True,all_saved_clock_registers_restored=True,
-    map_sample_dimensions=sorted({(w,h) for w,h,moving in m.map_dimensions}),
-    moving_map_draws=sum(moving for w,h,moving in m.map_dimensions))
-if 'PAL3_NATIVE_SCENE=1' in m.meta['defines']:
-    assert result['map_sample_dimensions']==[(480,272)],result
-    if '--moving' in sys.argv:assert result['moving_map_draws']>0,result
-(m.out/'clock-verification.json').write_text(json.dumps(result,indent=2)+'\n')
-print(json.dumps({k:v for k,v in result.items() if k!='mmio_writes'}),flush=True)
+class ClockMachine(ClockRegisterModel,Original):
+    instance=None
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs);ClockMachine.instance=self
+
+def main():
+    scenarios.ScenarioMachine=ClockMachine
+    if '--scenario' in sys.argv:
+        sys.argv.remove('--scenario')
+        scenarios.main()
+    else:
+        runpy.run_path(str(HERE/'actor_lod_mips.py'),run_name='__main__')
+    m=ClockMachine.instance
+    values=list(struct.unpack('<52I',m.read(m.meta['symbols']['h1_clock_stats'],208)))
+    assert values[0]==0x48434c4b and values[1]==408 and values[2]==2 and values[3]==0,values
+    assert values[8:19]==values[41:52],values
+    assert m.uc.reg_read(UC_MIPS_REG_CP0_STATUS)==m.initial_cp0
+    assert not m.audio_active and not m.audio_queue and not m.allocations and not m.handles
+    result=dict(ok=True,scope='full normal game with register model, not physical clock/stability/FPS',
+        bda_sha256=m.meta['sha256'],clock_stats=values,mmio_writes=m.clock_writes,
+        native_pcm_quiescent_during_both_transitions=True,all_saved_clock_registers_restored=True,
+        map_sample_dimensions=sorted({(w,h) for w,h,moving in m.map_dimensions}),
+        moving_map_draws=sum(moving for w,h,moving in m.map_dimensions))
+    if 'PAL3_NATIVE_SCENE=1' in m.meta['defines']:
+        assert result['map_sample_dimensions']==[(480,272)],result
+        if '--moving' in sys.argv:assert result['moving_map_draws']>0,result
+    (m.out/'clock-verification.json').write_text(json.dumps(result,indent=2)+'\n')
+    print(json.dumps({k:v for k,v in result.items() if k!='mmio_writes'}),flush=True)
+
+if __name__=='__main__':main()

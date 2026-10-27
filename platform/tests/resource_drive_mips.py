@@ -8,10 +8,11 @@ import time
 from pathlib import Path
 from gameplay_mips import Pal3Machine, ROOT, PREFIX
 from scenarios_mips import encode
+from clock_game_mips import ClockRegisterModel
 from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_V0
 
 
-class DriveMachine(Pal3Machine):
+class DriveMachine(ClockRegisterModel,Pal3Machine):
     def __init__(self, bda, resources, out, drives, mode, scene=None, partial=False):
         self.drives = drives
         self.drive_mode = mode
@@ -88,6 +89,8 @@ def main():
     parser.add_argument("--bda", type=Path, default=ROOT / "build/b-drive-release/H1PAL3.bda")
     parser.add_argument("--resources", type=Path, default=ROOT / "build/resources-movie480/PAL3")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build/b-drive-verification")
+    parser.add_argument("--case", action="append", help="Run only the named case; may be repeated")
+    parser.add_argument("--seconds", type=int, default=180)
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     bda_sha = hashlib.sha256(args.bda.read_bytes()).hexdigest()
@@ -101,10 +104,12 @@ def main():
         ("b-city-q09", "B", "scene", ("Q09", "c"), False),
         ("partial-b-no-mixing", "BA", "error", None, True),
     ]:
+        if args.case and label not in args.case:
+            continue
         out = args.output_dir / label
         out.mkdir(exist_ok=True)
         machine = DriveMachine(args.bda, args.resources, out, drives, mode, scene, partial)
-        while not machine.finished and time.monotonic() - machine.started < 90:
+        while not machine.finished and time.monotonic() - machine.started < args.seconds:
             machine.uc.emu_start(machine.uc.reg_read(UC_MIPS_REG_PC) or 0x83c00020,
                                  0, timeout=15_000_000, count=0)
         log = machine.log()
@@ -136,6 +141,11 @@ def main():
                   "frames": machine.stats()[2], "seconds": time.monotonic() - machine.started,
                   "resources_opened": machine.served, "attempts": machine.attempts,
                   "leaked_handles": len(machine.handles), "leaked_allocations": len(machine.allocations)}
+        if 'h1_clock_stats' in machine.meta['symbols']:
+            clock=struct.unpack('<52I',machine.read(machine.meta['symbols']['h1_clock_stats'],208))
+            assert clock[3]==0 and clock[2] in (0,2), (label,clock)
+            if clock[2]==2:assert clock[8:19]==clock[41:52],(label,clock)
+            record['clock_state']=clock[2]
         if 'pal3_accel_stats' in machine.meta['symbols']:
             names=('transform_calls','transform_vertices','scalar_vertices','rgb_pixels','clear_pixels','idct_blocks','reconstruction_blocks')
             record['acceleration']=dict(zip(names,struct.unpack('<7I',machine.read(machine.meta['symbols']['pal3_accel_stats'],28))))

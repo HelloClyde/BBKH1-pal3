@@ -1,12 +1,12 @@
-# 仙剑3 · H1 兼容引擎（开源候选）
+# 仙剑3 · H1 兼容引擎
 
 目标：步步高 H1 / Y100、V1.41 固件。由 PAL3 for 9588 P197 兼容引擎继续移植，使用 H1 原生 MIPS 接口、480×272 横屏、实体键盘、触摸及声音。
 
-**目前未远程发布。** 当前候选只整理引擎源码与转换工具，不分发商业游戏资源、字库、云图、说明文字、原版图标或包含它们的完整 BDA。完整游戏需要用户自己的正版安装与转换资源；已验证的私有版本移动约 7.68–8.18 FPS，尚未达到 15 FPS，也未自然全流程通关。
+本仓库按用户要求先设为 **私有**。Git 源码树只收录引擎源码、转换工具和验证说明；用户授权备份的完整 BDA、主资源与可选人物 LOD 作为私有 Release 附件单独保存。商业游戏数据、字库、云图、文字及图标不因此适用源码许可证。已验证版本移动约 7.68–8.18 FPS，尚未达到 15 FPS，也未自然全流程通关。
 
 ## 快速开始
 
-尚无公开成品下载。下列本机私有构建会生成 `dist/仙剑3.bda`；源代码候选和后续源码 Release 均不含商业游戏数据。
+具有仓库权限时，从 [v0.1.0-alpha.1 私有版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.1) 下载程序包、主资源包和可选 LOD。`program.zip` 解压到 A 盘根目录；`resources.zip` 整包解压到 A 或 B 盘根目录，可选 `actor-lod.zip` 解压到同一资源盘。具体目录、容量和校验见 [A/B 安装说明](docs/INSTALL_A_B.md)。下列本机私有构建会生成 `dist/仙剑3.bda`；CI 生成的 source-only ZIP 始终不含商业游戏数据。
 
 ```powershell
 git submodule update --init sdk
@@ -21,7 +21,7 @@ python sdk/scripts/extract_bda_icons.py dist/仙剑3.bda -o build/icons
 
 `private/` 只保留在用户本机，生成器只读正版安装，不修改 Steam 或已有资源包。菜单字库、云图和说明文字会在这里重建；`private/icon.png` 可由用户提供，否则提取原版 `icon.ico`，已有图标不会被自动覆盖。自定义工具链可用 `H1_GNU_BIN` 或 `--toolchain`，SDK 可用 `--sdk` 指定；均无需开发者目录。
 
-程序复制到内置存储 `A:\应用\程序\仙剑3.bda`，刷新设备桌面后启动。完整配套资源仍须放在 A 或 B 盘的 `应用\数据\游戏\PAL3\`，其中包含 `manifest.p3m`、`PAL3.PAK`、音频、影片及可选 `PAL3LOD.PAK`；B 盘目录有 manifest 时整套优先读 B。**仅复制 BDA 不能运行游戏。** 本候选不捆绑约 0.9 GiB 的私有转换包，已有资源用户可沿用配套版本；转换工具在 `tools/` 与 `tools/legacy_assets/`，原始、转换后的数据均须自行保留。
+程序复制到内置存储 `A:\应用\程序\仙剑3.bda`，刷新设备桌面后启动。完整配套资源放在 A 或 B 盘的 `应用\数据\游戏\PAL3\`，其中包含 `manifest.p3m`、`PAL3.PAK`、音频、影片及可选 `PAL3LOD.PAK`；B 盘目录有 manifest 时整套优先读 B，不拼接另一盘的文件。**仅复制 BDA 不能运行游戏。** 主资源约 889 MiB，可选 LOD 约 83 MiB，A 盘空闲不足时使用 B。已有资源用户可沿用配套版本；转换工具在 `tools/` 与 `tools/legacy_assets/`，原始、转换后的数据均须自行保留。
 
 操作：W/S/A/D 移动，方向键旋转/俯仰镜头，点击地面寻路；Enter/Z/空格确认，Esc/X 返回，M 打开菜单，机身返回键退出。菜单和战斗可用方向键及触摸。音乐、音效默认 10%，已有配置保持用户设置。
 
@@ -54,7 +54,7 @@ python tools/build.py --ci-fixtures --no-dist --output-dir build/ci-probe
 python -m unittest discover -s tests -p 'test_save_*.py' -v
 ```
 
-`--ci-fixtures` 用透明像素和空描述验证完整引擎能从源码编译，**不是可玩的游戏发行包，也不能冒充原版素材验收**。默认私有构建若缺少实际 UI 数据会明确失败。正式远程工作流尚未执行；已配置 main/PR/手动构建及标签源码预发布，CI 不发布合成素材 BDA。详细本地结果见 [验证记录](docs/VALIDATION.md)。
+`--ci-fixtures` 用透明像素和空描述验证完整引擎能从源码编译，**不是可玩的游戏发行包，也不能冒充原版素材验收**。默认私有构建若缺少实际 UI 数据会明确失败。main/PR/手动构建及标签工作流只处理源码；完整私有附件使用已校验、已真机验证的 BDA 单独上传，不把 CI 探针当作可玩程序。详细验证范围见 [验证记录](docs/VALIDATION.md)。
 
 ## 感谢
 
