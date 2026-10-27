@@ -44,4 +44,4 @@ python tools/verify_movie_storage.py --original-work 'PATH/TO/original-movie480-
 python platform/tests/movie_codec_mips.py --resources build/device-video-compact/PAL3 --output-dir build/movie-storage-codec-mips
 ```
 
-对已有资源做更新时需要成套替换 `movie/` 的 52 个 P3V 和配套 `manifest.p3m`，无需更换 BDA 或音频。原版本保留在电脑上。安装记录及逐文件 SHA-256 在忽略目录 `build/hardware-resource-update-20261027/usb-copy-verification.json`；原生 CRC 回执同目录保留，后续磁盘补齐没有重复写入已完成的地图。当前 GitHub Release 附件尚未替换。
+对已有资源做更新时需要成套替换 `movie/` 的 52 个 P3V 和配套 `manifest.p3m`，无需更换 BDA 或音频。原版本保留在电脑上。安装记录及逐文件 SHA-256 在忽略目录 `build/hardware-resource-update-20261027/usb-copy-verification.json`；原生 CRC 回执同目录保留，后续磁盘补齐没有重复写入已完成的地图。`v0.1.0-alpha.2` 运行附件使用上述精简资源。
