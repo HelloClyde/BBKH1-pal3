@@ -14,6 +14,10 @@ int main(void)
     screen[0]=screen[PAL3_FRAME_PIXELS+1]=0x9876;
     depth[0]=depth[PAL3_FRAME_PIXELS+1]=0x1234;
     CHECK(PAL3_LOGICAL_WIDTH==480 && PAL3_LOGICAL_HEIGHT==272);
+    scene.logical_width=480;scene.logical_height=272;scene.focal_length=292;
+    CHECK(pal3_scene_focal_length(&scene)==292); /* Native 50-degree camp camera. */
+    scene.logical_width=320;scene.logical_height=240;
+    CHECK(pal3_scene_focal_length(&scene)==PAL3_RETAIL_FOCAL_LENGTH);
     scene.focal_length=851;scene.screen_center_y=147;
     CHECK(pal3_project(&scene,0,100,100,851,0,0,&p));
     CHECK(p.x==340 && p.y==47); /* Same scale in both axes; a wider frustum. */

@@ -15,6 +15,17 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def summarize_output(log, returncode, sources_unchanged):
+    count=re.search(r'^Ran (\d+) tests?',log,re.MULTILINE)
+    summary=re.search(r'^OK(?: \(skipped=(\d+)\))?$',log,re.MULTILINE)
+    tests=int(count.group(1)) if count else 0
+    skipped=int(summary.group(1) or 0) if summary else 0
+    return dict(ok=returncode==0 and count is not None and summary is not None
+                and skipped<=tests and sources_unchanged,
+                tests=tests,skipped=skipped,returncode=returncode,
+                sources_unchanged=sources_unchanged)
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--bda',type=Path,required=True)
@@ -28,13 +39,12 @@ def main():
     with args.log.open('w',encoding='utf-8') as out:
         done=subprocess.run([sys.executable,'-m','unittest','discover','-s','tests','-p','test_*.py','-v'],
                             cwd=ROOT,env=env,stdout=out,stderr=subprocess.STDOUT)
-    log=args.log.read_text(encoding='utf-8');count=re.search(r'Ran (\d+) tests?',log)
-    ok=done.returncode==0 and count is not None and '\nOK\n' in log and all(sha(Path(name))==digest for name,digest in inputs.items())
-    result=dict(ok=ok,tests=int(count.group(1)) if count else 0,log_sha256=sha(args.log),
-                bda_sha256=meta['sha256'],sources_unchanged=True if ok else False)
+    log=args.log.read_text(encoding='utf-8')
+    result=summarize_output(log,done.returncode,all(sha(Path(name))==digest for name,digest in inputs.items()))
+    result.update(log_sha256=sha(args.log),bda_sha256=meta['sha256'])
     args.report.parent.mkdir(parents=True,exist_ok=True)
     args.report.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8');print(json.dumps(result),flush=True)
-    if not ok:raise SystemExit(1)
+    if not result['ok']:raise SystemExit(1)
 
 
 if __name__=='__main__':main()

@@ -317,8 +317,12 @@ static pal3_menu_command_t pal3_menu_activate_item(
             game, assets, item_id, menu->formation_selected
         );
         pal3_menu_set_status(menu, messages[(u32)result <= 6u ? result : 1u]);
-        if (result == PAL3_OUTSIDE_ITEM_OK)
+        if(item_id==6407u && result==PAL3_OUTSIDE_ITEM_NO_EFFECT)
+            pal3_menu_set_status(menu,"这里没有隐藏宝物");
+        if (result == PAL3_OUTSIDE_ITEM_OK) {
             menu->formation_first = PAL3_MENU_ITEM_BROWSE;
+            if(item_id==6407u)pal3_menu_close(menu);
+        }
     }
     return PAL3_MENU_COMMAND_NONE;
 }

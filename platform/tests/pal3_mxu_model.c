@@ -11,6 +11,7 @@ typedef struct model {
     uint32_t xr[17],saved[17],saved_status,error,opcode;
     uint64_t operations,calls;
     int reg_zero,reg_pc,reg_status;
+    uint32_t allow_release2;
 } model;
 static uint32_t reg(model *m,void *u,int id){uint32_t v=0;m->get(u,id,&v);return v;}
 static void fail(model *m,void *u,uint32_t error,uint32_t word){m->error=error;m->opcode=word;m->stop(u);}
@@ -23,6 +24,7 @@ __declspec(dllexport) void pal3_mxu_hook(void *u,uint64_t addr,uint32_t size,voi
     if(w==0x03e00008 && (memcmp(m->saved,x,sizeof(m->saved)) || m->saved_status!=reg(m,u,m->reg_status))){fail(m,u,1,w);return;}
     if(w>>26!=28)return;
     uint32_t op=w&63,a=(w>>6)&15,b=(w>>10)&15,c=(w>>14)&15,d=(w>>18)&15;
+    if(!m->allow_release2 && (op==0x06 || (op==0x27 && ((w>>18)&7)>=2) || (op==0x19 && ((w>>22)&3)))){fail(m,u,16,w);return;}
     uint32_t vb=x[b],vc=x[c],va=x[a],shift=(w>>22)&15;
     ++m->operations;
     if(reg(m,u,m->reg_status)&1){fail(m,u,2,w);return;}
@@ -69,6 +71,20 @@ __declspec(dllexport) void pal3_mxu_hook(void *u,uint64_t addr,uint32_t size,voi
         case 0x35:
             x[a]=((vb&65535)>>shift)|((vb>>16>>shift)<<16);
             x[d]=((vc&65535)>>shift)|((vc>>16>>shift)<<16);break;
+        case 0x36:
+            x[a]=((uint32_t)((int16_t)vb>>shift)&65535u)|((uint32_t)(uint16_t)((int16_t)(vb>>16)>>shift)<<16);
+            x[d]=((uint32_t)((int16_t)vc>>shift)&65535u)|((uint32_t)(uint16_t)((int16_t)(vc>>16)>>shift)<<16);break;
+        case 0x06:
+            if(((w>>18)&7)!=1 || ((w>>21)&31)){fail(m,u,13,w);return;}
+            x[a]=((int16_t)vb<(int16_t)vc)|((uint32_t)((int16_t)(vb>>16)<(int16_t)(vc>>16))<<16);break;
+        case 0x27:
+            if(((w>>21)&31) || (((w>>18)&7)!=6 && ((w>>18)&7)!=7)){fail(m,u,14,w);return;}
+            x[a]=((w>>18)&7)==6 ? vb|vc:vb^vc;break;
+        case 0x19:{
+            uint32_t sub=(w>>22)&3;if(sub!=0 && sub!=2){fail(m,u,15,w);return;}
+            uint32_t pattern=(w>>24)&3,vd=x[d];
+            if(!sub){x[a]=va+(pattern&2 ? vb-vc:vb+vc);x[d]=vd+(pattern&1 ? vb-vc:vb+vc);}
+            else{x[a]=pattern&2 ? va-vb:va+vb;x[d]=pattern&1 ? vd-vc:vd+vc;}break;}
         case 0x0a:
             if((w>>22)&15){fail(m,u,6,w);return;}
             x[a]+=(int16_t)(vb>>16)*(int16_t)(vc>>16);

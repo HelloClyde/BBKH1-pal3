@@ -286,8 +286,11 @@ typedef struct __attribute__((packed)) pal3_ski_path_point_disk {
     u8 event;
 } pal3_ski_path_point_disk_t;
 
+/* Original SCN +0x72 is a scene type, despite the historical field name.
+ * Keep its packed layout and existing PAKs unchanged. */
+#define PAL3_SCN_TYPE_INDOOR 1u
 typedef struct __attribute__((packed)) pal3_scn_info_disk {
-    u32 global_scene_index;
+    u32 global_scene_index; /* 0 outdoor, 1 indoor, 2 maze */
     u32 is_night;
     u32 skybox_id;
     u32 role_count;

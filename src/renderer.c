@@ -3,6 +3,7 @@
 #include "pal3_renderer.h"
 #include "pal3_performance_render.h"
 #include "pal3_memory.h"
+#include "pal3_diagnostics.h"
 #include "pal3_nav.h"
 #include "pal3_sword_menu.h"
 #include "pal3_chest_menu.h"
@@ -42,8 +43,33 @@ static void pal3_transform_batch(const pal3_game_t *,const pal3_accel_camera_t *
 #define PAL3_MAP_SAMPLE_PIXELS(width,height) ((width)*(height))
 #endif
 static u8 pal3_world_planar;
+static u8 pal3_retail_overlay_active;
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS && (!defined(PAL3_MAP_TILED_TEXTURES) || !PAL3_MAP_TILED_TEXTURES)
+#error Opacity-only maps require the validated map texture contract
+#endif
+#include "pal3_map_profile.inc"
+#if defined(PAL3_NATIVE_MAP_DIRECT) && PAL3_NATIVE_MAP_DIRECT
+volatile u32 pal3_native_map_direct_frames,pal3_native_map_cache_frames;
+#endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
 static const u16 *pal3_map_tiled_texture;
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+#if !defined(PAL3_MAP_RAW_OPAQUE) || !PAL3_MAP_RAW_OPAQUE || !defined(PAL3_MAP_RAW_RATIO) || PAL3_MAP_RAW_RATIO!=0
+#error Opacity-only maps require the static always-raw opaque sampler
+#endif
+#if (defined(PAL3_RAW_RUNTIME_TEST) && PAL3_RAW_RUNTIME_TEST) || (defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE)
+#error Opacity-only maps cannot use runtime or transposed tiled sampling
+#endif
+static u8 pal3_map_opaque_texture;
+/* magic/version/builds/checked materials/avoided-copy high bytes. */
+volatile u32 pal3_map_opacity_stats[5]={0x50334f46u,1u};
+#endif
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+static const u16 *pal3_map_tiled_transposed;
+/* magic/version/current bytes/high bytes/transposed triangles/normal
+ * eligible triangles/successful builds/unavailable builds. */
+volatile u32 pal3_tile_transpose_stats[8]={0x50335458u,1u};
+#endif
 #endif
 static s32 pal3_view_width=PAL3_LOGICAL_WIDTH,pal3_view_height=PAL3_LOGICAL_HEIGHT;
 static u8 pal3_aa_regions;
@@ -177,6 +203,31 @@ static void pal3_outline_rect(
     pal3_fill_rect(renderer, x + width - 2, y, 2, height, color);
 }
 
+static void pal3_draw_alpha8_region(pal3_renderer_t *r,const pal3_image_asset_t *im,
+    u32 sx,u32 sy,u32 w,u32 h,s32 x,s32 y)
+{
+    s32 left=r->ui_reference?pal3_ui_x(x):x,top=r->ui_reference?pal3_ui_y(y):y;
+    s32 right=r->ui_reference?pal3_ui_x(x+(s32)w):x+(s32)w;
+    s32 bottom=r->ui_reference?pal3_ui_y(y+(s32)h):y+(s32)h;
+    if(right<=left || bottom<=top)return;
+    for(s32 dy=pal3_clamp(top,0,PAL3_LOGICAL_HEIGHT);dy<bottom && dy<(s32)PAL3_LOGICAL_HEIGHT;++dy){
+        u32 iy=sy+(u32)(dy-top)*h/(u32)(bottom-top);
+        for(s32 dx=pal3_clamp(left,0,PAL3_LOGICAL_WIDTH);dx<right && dx<(s32)PAL3_LOGICAL_WIDTH;++dx){
+            u32 ix=sx+(u32)(dx-left)*w/(u32)(right-left);
+            u32 a=im->alpha[iy*im->info->alpha_row_bytes+ix];
+            if(!a)continue;
+            u16 color=im->pixels[iy*im->info->width+ix],*dest=r->pixels+dy*PAL3_LOGICAL_WIDTH+dx;
+            if(a==255u)*dest=color;
+            else {u32 inv=255u-a,d=*dest;
+                u32 red=((color>>11)*a+(d>>11)*inv+127u)/255u;
+                u32 green=(((color>>5)&63u)*a+((d>>5)&63u)*inv+127u)/255u;
+                u32 blue=((color&31u)*a+(d&31u)*inv+127u)/255u;
+                *dest=(u16)((red<<11)|(green<<5)|blue);
+            }
+        }
+    }
+}
+
 static void pal3_draw_image(
     pal3_renderer_t *renderer,
     const pal3_image_asset_t *image,
@@ -188,6 +239,9 @@ static void pal3_draw_image(
     if (!renderer || !image || !image->info ||
         !image->pixels || !image->alpha)
         return;
+    if(image->info->flags&PAL3_IMAGE_FLAG_ALPHA8){
+        pal3_draw_alpha8_region(renderer,image,0u,0u,image->info->width,image->info->height,x,y);return;
+    }
     for (row = 0u; row < image->info->height; ++row) {
         u32 column;
         for (column = 0u;
@@ -242,6 +296,9 @@ static void pal3_draw_image_region(
         width = image->info->width - source_x;
     if (height > image->info->height - source_y)
         height = image->info->height - source_y;
+    if(image->info->flags&PAL3_IMAGE_FLAG_ALPHA8){
+        pal3_draw_alpha8_region(renderer,image,source_x,source_y,width,height,x,y);return;
+    }
     for (row = 0u; row < height; ++row) {
         u32 column;
         u32 image_y = source_y + row;
@@ -834,229 +891,9 @@ static void pal3_draw_line(
     }
 }
 
-static void pal3_draw_encamp(
-    pal3_renderer_t *renderer,
-    const pal3_asset_bundle_t *assets,
-    const pal3_sce_vm_t *vm
-)
-{
-    static const s16 pointer_x[16] = {
-        0, 15, 28, 36, 39, 36, 28, 15,
-        0, -15, -28, -36, -39, -36, -28, -15
-    };
-    static const s16 pointer_y[16] = {
-        -39, -36, -28, -15, 0, 15, 28, 36,
-        39, 36, 28, 15, 0, -15, -28, -36
-    };
-    static const s16 head_x[4] = {212, 263, 211, 158};
-    static const s16 head_y[4] = {65, 117, 170, 117};
-    static const char *const direction_names[4] = {
-        "东枢", "西枢", "南枢", "北枢"
-    };
-    static const char *const role_names[5] = {
-        "景天", "雪见", "龙葵", "紫萱", "长卿"
-    };
-    const pal3_image_asset_t *background =
-        pal3_asset_find_portrait(assets, "ENCAMPBG");
-    const pal3_image_asset_t *heads =
-        pal3_asset_find_portrait(assets, "ENCAMPHEADS");
-    const pal3_font_asset_t *font = &assets->font;
-    u32 pointer_step = vm->encamp_pointer_step & 15u;
-    u32 slot;
-    s32 pointer_end_x = 224 + pointer_x[pointer_step];
-    s32 pointer_end_y = 138 + pointer_y[pointer_step];
-    pal3_fill_rect(renderer, 0, 0, 320, 240, 0x0821u);
-    if (background)
-        pal3_draw_image(renderer, background, 0, 0);
+static void pal3_draw_retail_encamp(pal3_renderer_t *,const pal3_asset_bundle_t *,const pal3_game_t *,const pal3_sce_vm_t *);
 
-    pal3_draw_line(
-        renderer, 224, 138,
-        pointer_end_x, pointer_end_y, 0xffe0u
-    );
-    pal3_draw_line(
-        renderer, 225, 138,
-        pointer_end_x + 1, pointer_end_y, 0xf800u
-    );
-    pal3_fill_rect(
-        renderer, pointer_end_x - 2, pointer_end_y - 2,
-        5, 5, 0xffffu
-    );
-    for (slot = 0u; slot < 4u; ++slot) {
-        u32 role = vm->encamp_heads[slot];
-        if (heads && role < 5u)
-            pal3_draw_image_region(
-                renderer,
-                heads,
-                role * 24u,
-                0u,
-                24u,
-                24u,
-                head_x[slot],
-                head_y[slot]
-            );
-    }
-
-    pal3_fill_rect(renderer, 4, 4, 148, 232, 0x0841u);
-    pal3_outline_rect(renderer, 4, 4, 148, 232, 0x07ffu);
-    pal3_draw_utf8_line(
-        renderer, font, "四方四象枢", 12, 12, 0xffe0u
-    );
-    pal3_draw_utf8_line(
-        renderer,
-        font,
-        direction_names[
-            vm->encamp_direction < 4u
-                ? vm->encamp_direction : 0u
-        ],
-        12,
-        36,
-        0x07ffu
-    );
-    pal3_draw_utf8_line(
-        renderer, font, "全队精恢复", 12, 70, 0xffffu
-    );
-    pal3_draw_metric(
-        renderer, 104, 74, "", vm->encamp_recovery_percent
-    );
-    pal3_outline_rect(renderer, 12, 94, 132, 12, 0xbdf7u);
-    pal3_fill_rect(
-        renderer,
-        14,
-        96,
-        (128 * (s32)vm->encamp_recovery_percent) / 100,
-        8,
-        0x07e0u
-    );
-    if (vm->encamp_phase == 1u) {
-        pal3_draw_utf8_line(
-            renderer, font,
-            PAL3_INPUT_HINT("Z：醒来", "确定/触摸：醒来"),
-            12, 126, 0xffffu
-        );
-    } else {
-        if (vm->encamp_match_role < 5u) {
-            pal3_draw_utf8_line(
-                renderer,
-                font,
-                role_names[vm->encamp_match_role],
-                12,
-                124,
-                0xffe0u
-            );
-            if (vm->encamp_match_role == 0u ||
-                vm->encamp_match_role == 4u) {
-                pal3_draw_utf8_line(
-                    renderer, font, "精气神全满",
-                    12, 148, 0x07ffu
-                );
-            } else {
-                pal3_draw_utf8_line(
-                    renderer, font, "好感",
-                    12, 148, 0x07ffu
-                );
-                pal3_draw_metric(
-                    renderer, 56, 152, "", 10u
-                );
-            }
-        }
-        pal3_draw_utf8_line(
-            renderer, font, "再次确定返回",
-            12, 196, 0xffffu
-        );
-    }
-}
-
-static void __attribute__((optimize("Os"))) pal3_draw_kill_fly(
-    pal3_renderer_t *renderer,
-    const pal3_asset_bundle_t *assets,
-    const pal3_sce_vm_t *vm
-)
-{
-    const pal3_image_asset_t *sprites =
-        pal3_asset_find_portrait(assets, "KILLFLY");
-    const pal3_font_asset_t *font = &assets->font;
-    u32 index;
-    pal3_fill_rect(renderer, 0, 0, 320, 30, 0x0841u);
-    pal3_outline_rect(renderer, 0, 28, 320, 148, 0xffe0u);
-    pal3_draw_utf8_line(
-        renderer, font, "打苍蝇", 6, 5, 0xffe0u
-    );
-    pal3_draw_metric(
-        renderer,
-        78,
-        9,
-        "TIME:",
-        (PAL3_SCE_KILL_FLY_DURATION_TICKS -
-         vm->kill_fly_ticks + 29u) / 30u
-    );
-    pal3_draw_metric(
-        renderer, 157, 9, "MONEY:", vm->kill_fly_reward
-    );
-    pal3_draw_metric(
-        renderer, 253, 9, "HIT:", vm->kill_fly_hits
-    );
-    for (index = 0u;
-         index < PAL3_SCE_KILL_FLY_TARGET_CAPACITY;
-         ++index) {
-        const pal3_sce_kill_fly_target_t *target =
-            &vm->kill_fly_targets[index];
-        u32 source_x;
-        if (target->kind == 0u)
-            continue;
-        source_x = target->kind == 2u
-            ? 32u : target->kind == 3u ? 64u : 0u;
-        if (sprites)
-            pal3_draw_image_region(
-                renderer,
-                sprites,
-                source_x,
-                128u,
-                32u,
-                32u,
-                target->x,
-                target->y
-            );
-    }
-    if (sprites)
-        pal3_draw_image_region(
-            renderer,
-            sprites,
-            vm->kill_fly_net_ticks != 0u ? 128u : 0u,
-            0u,
-            128u,
-            128u,
-            vm->kill_fly_cursor_x - 64,
-            vm->kill_fly_cursor_y - 64
-        );
-
-    pal3_fill_rect(renderer, 0, 176, 320, 64, 0x0841u);
-    pal3_outline_rect(renderer, 0, 176, 320, 64, 0x07ffu);
-#ifdef H1PAL3_NATIVE
-    pal3_draw_text(
-        renderer, 79, 193, "ARROWS:MOVE  Z:SWAT  X:EXIT", 0xffffu
-    );
-#else
-    pal3_outline_rect(renderer, 42, 179, 32, 24, 0xbdf7u);
-    pal3_outline_rect(renderer, 16, 201, 32, 24, 0xbdf7u);
-    pal3_outline_rect(renderer, 42, 201, 32, 24, 0xbdf7u);
-    pal3_outline_rect(renderer, 68, 201, 32, 24, 0xbdf7u);
-    pal3_draw_text(renderer, 54, 187, "^", 0xffffu);
-    pal3_draw_text(renderer, 29, 209, "<", 0xffffu);
-    pal3_draw_text(renderer, 55, 209, "V", 0xffffu);
-    pal3_draw_text(renderer, 81, 209, ">", 0xffffu);
-    pal3_draw_utf8_line(
-        renderer, font, "触摸直接挥拍", 108, 181, 0xffffu
-    );
-    pal3_outline_rect(renderer, 198, 201, 50, 30, 0xf800u);
-    pal3_outline_rect(renderer, 254, 201, 62, 30, 0x07e0u);
-    pal3_draw_utf8_line(
-        renderer, font, "结束", 207, 208, 0xffffu
-    );
-    pal3_draw_utf8_line(
-        renderer, font, "挥拍", 265, 208, 0xffffu
-    );
-#endif
-}
+static void pal3_draw_retail_kill_fly(pal3_renderer_t *,const pal3_asset_bundle_t *,const pal3_sce_vm_t *);
 
 static void pal3_draw_shop(
     pal3_renderer_t *renderer,
@@ -1205,314 +1042,25 @@ static void pal3_draw_shop(
         );
 }
 
-static u32 pal3_subgame_first(
-    const pal3_sce_vm_t *vm, u32 count
-)
+static int pal3_draw_retail_appraise(pal3_renderer_t *,const pal3_asset_bundle_t *,const pal3_sce_vm_t *);
+static void pal3_draw_retail_trade(pal3_renderer_t *,const pal3_asset_bundle_t *,const pal3_game_t *,const pal3_sce_vm_t *);
+static void pal3_draw_subgame(pal3_renderer_t *r,const pal3_asset_bundle_t *a,
+    const pal3_game_t *g,const pal3_sce_vm_t *v)
 {
-    if (!vm || count <= PAL3_SCE_SUBGAME_VISIBLE ||
-        vm->subgame_selection < PAL3_SCE_SUBGAME_VISIBLE)
-        return 0u;
-    if ((u32)vm->subgame_selection + 1u >= count)
-        return count - PAL3_SCE_SUBGAME_VISIBLE;
-    return (u32)vm->subgame_selection -
-        PAL3_SCE_SUBGAME_VISIBLE + 1u;
+    if(v->subgame==PAL3_SCE_SUBGAME_APPRAISE)pal3_draw_retail_appraise(r,a,v);
+    else pal3_draw_retail_trade(r,a,g,v);
 }
 
-static void pal3_draw_subgame(
-    pal3_renderer_t *renderer,
-    const pal3_asset_bundle_t *assets,
-    const pal3_game_t *game,
-    const pal3_sce_vm_t *vm
-)
+static void pal3_clear_scene(pal3_renderer_t *renderer,
+    const pal3_scene_asset_t *scene)
 {
-    static const char *pawn_rows[8] = {
-        "出售物品", "购买死当物", "领取分红", "经营设定",
-        "增资十二万五千文", "休息恢复", "陈列古董", "离开"
-    };
-    static const char *setting_rows[4] = {
-        "经营方针", "当期", "利率", "拆当率"
-    };
-    static const char *manage_names[4] = {
-        "来者不拒", "灵丹妙药", "南北杂货", "奇珍异宝"
-    };
-    static const char *period_names[3] = {"长", "中", "短"};
-    static const char *rate_names[3] = {"高", "中", "低"};
-    static const char *antique_names[5] = {
-        "兽面纹爵", "玉双龙首璜", "玉蝉出牙环",
-        "青瓷薰炉", "白釉烛台"
-    };
-    static const char *real_features[5] = {
-        "外沿完整，重量较重", "玉质透明，边缘锋利",
-        "表面有细微裂纹", "十四孔，底部有裂痕",
-        "底纹偏暗，立柱较短"
-    };
-    static const char *fake_features[5] = {
-        "外沿缺口，重量较轻", "玉有瑕疵，边缘厚平",
-        "表面没有裂纹", "十六孔，底部无裂痕",
-        "底部较亮，立柱较长"
-    };
-    const pal3_font_asset_t *font = &assets->font;
-    u32 count = 0u;
-    u32 first;
-    u32 row;
-    const char *title = "";
-    pal3_fill_rect(renderer, 0, 0, 320, 240, 0x0821u);
-    if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE) {
-        const pal3_image_asset_t *background =
-            pal3_asset_find_portrait(assets, "APPRAISE");
-        if (background)
-            pal3_draw_image(
-                renderer,
-                background,
-                (320 -
-                 (s32)background->info->width) / 2,
-                0
-            );
-    }
-    pal3_outline_rect(renderer, 3, 3, 314, 234, 0x07ffu);
-    if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP) {
-        static const char *level_names[5] = {
-            "E", "D", "C", "B", "A"
-        };
-        u32 level = game->pawnshop_investment / 125000u;
-        if (level > 4u)
-            level = 4u;
-        if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_MAIN) {
-            title = "新安当经营";
-            count = 8u;
-        } else if (vm->pawnshop_mode ==
-                   PAL3_SCE_PAWNSHOP_SETTINGS) {
-            title = "经营设定";
-            count = 4u;
-        } else {
-            title = vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL
-                ? "出售物品"
-                : vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_BUY
-                ? "购买死当物" : "陈列古董";
-            while (pal3_sce_vm_pawnshop_item_id(
-                       vm, assets, game, count
-                   ) != 0u)
-                ++count;
-        }
-        pal3_draw_text(
-            renderer, 132, 10, level_names[level], 0xffe0u
-        );
-        pal3_draw_utf8_line(
-            renderer, font, "总投资", 166, 8, 0xbdf7u
-        );
-        pal3_draw_metric(
-            renderer, 232, 12, "", game->pawnshop_investment
-        );
-    } else if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE) {
-        u32 question = vm->subgame_question < 5u
-            ? vm->subgame_question : 4u;
-        const char *first_choice = (question & 1u)
-            ? fake_features[question] : real_features[question];
-        const char *second_choice = (question & 1u)
-            ? real_features[question] : fake_features[question];
-        title = "古董鉴定";
-        pal3_draw_utf8_line(
-            renderer, font, antique_names[question],
-            112, 43, 0xffe0u
-        );
-        pal3_draw_utf8_line(
-            renderer, font, "请选择真品特征", 96, 70, 0xbdf7u
-        );
-        pal3_fill_rect(
-            renderer, 28, 102, 264, 32,
-            vm->subgame_selection == 0u ? 0x2104u : 0x0841u
-        );
-        pal3_outline_rect(
-            renderer, 28, 102, 264, 32,
-            vm->subgame_selection == 0u ? 0xffe0u : 0x7befu
-        );
-        pal3_draw_utf8_line(
-            renderer, font, first_choice, 72, 109,
-            vm->subgame_selection == 0u ? 0xffe0u : 0xbdf7u
-        );
-        pal3_fill_rect(
-            renderer, 28, 138, 264, 32,
-            vm->subgame_selection == 1u ? 0x2104u : 0x0841u
-        );
-        pal3_outline_rect(
-            renderer, 28, 138, 264, 32,
-            vm->subgame_selection == 1u ? 0xffe0u : 0x7befu
-        );
-        pal3_draw_utf8_line(
-            renderer, font, second_choice, 72, 145,
-            vm->subgame_selection == 1u ? 0xffe0u : 0xbdf7u
-        );
-        pal3_draw_utf8_line(
-            renderer, font, "确定选择", 120, 205, 0xffffu
-        );
-    } else if (vm->subgame == PAL3_SCE_SUBGAME_CLOTH) {
-        title = "赠送衣物";
-        count = pal3_sce_vm_cloth_item_count(game);
-    } else if (vm->subgame == PAL3_SCE_SUBGAME_SMELT) {
-        title = "神兵冶炼";
-        count = pal3_sce_vm_smelt_recipe_count(assets, game);
-    }
-    pal3_draw_utf8_line(renderer, font, title, 10, 8, 0xffe0u);
-    if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE)
-        return;
-    first = pal3_subgame_first(vm, count);
-    for (row = 0u;
-         row < PAL3_SCE_SUBGAME_VISIBLE && first + row < count;
-         ++row) {
-        u32 index = first + row;
-        s32 y = (s32)PAL3_SCE_SUBGAME_ROW_TOP +
-            (s32)row * PAL3_SCE_SUBGAME_ROW_HEIGHT;
-        u16 color = index == vm->subgame_selection
-            ? 0xffe0u : 0xbdf7u;
-        if (index == vm->subgame_selection)
-            pal3_fill_rect(renderer, 8, y, 304, 25, 0x2104u);
-        pal3_outline_rect(renderer, 8, y, 304, 25, color);
-        if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-            vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_MAIN) {
-            pal3_draw_utf8_line(
-                renderer, font, pawn_rows[index], 14, y + 4, color
-            );
-        } else if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-                   vm->pawnshop_mode ==
-                       PAL3_SCE_PAWNSHOP_SETTINGS) {
-            const char *value_text = "";
-            if (index == 0u)
-                value_text = manage_names[
-                    game->pawnshop_manage_type & 3u
-                ];
-            else if (index == 1u)
-                value_text = period_names[
-                    game->pawnshop_period_type < 3u
-                        ? game->pawnshop_period_type : 0u
-                ];
-            else if (index == 2u)
-                value_text = rate_names[
-                    game->pawnshop_accrual_type < 3u
-                        ? game->pawnshop_accrual_type : 0u
-                ];
-            else if (index == 3u)
-                value_text = rate_names[
-                    game->pawnshop_unhock_type < 3u
-                        ? game->pawnshop_unhock_type : 0u
-                ];
-            pal3_draw_utf8_line(
-                renderer, font, setting_rows[index], 14, y + 4, color
-            );
-            pal3_draw_utf8_line(
-                renderer, font, value_text, 218, y + 4, color
-            );
-        } else if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP) {
-            u32 item_id = pal3_sce_vm_pawnshop_item_id(
-                vm, assets, game, index
-            );
-            u32 price = pal3_sce_vm_pawnshop_item_price(
-                vm, assets, game, index
-            );
-            const pal3_game_item_disk_t *item =
-                pal3_asset_find_game_item(assets, item_id);
-            int bought = pal3_sce_vm_pawnshop_item_bought(
-                vm, game, index
-            );
-            pal3_draw_utf8_line(
-                renderer, font,
-                item ? pal3_asset_combat_string(
-                    assets, item->name_offset
-                ) : "",
-                14, y + 4, bought ? 0x7befu : color
-            );
-            if (bought)
-                pal3_draw_utf8_line(
-                    renderer, font, "已购", 252, y + 4, 0x7befu
-                );
-            else if (price != 0u)
-                pal3_draw_metric(renderer, 228, y + 8, "", price);
-        } else if (vm->subgame == PAL3_SCE_SUBGAME_CLOTH) {
-            u32 item_id = pal3_sce_vm_cloth_item_id(game, index);
-            const pal3_game_item_disk_t *item =
-                pal3_asset_find_game_item(assets, item_id);
-            pal3_draw_utf8_line(
-                renderer, font,
-                item ? pal3_asset_combat_string(
-                    assets, item->name_offset
-                ) : "",
-                14, y + 4, color
-            );
-        } else {
-            const pal3_game_item_disk_t *recipe =
-                pal3_sce_vm_smelt_recipe(assets, game, index);
-            const pal3_game_item_disk_t *ore = recipe
-                ? pal3_asset_find_game_item(assets, recipe->ore_id) : 0;
-            const pal3_game_item_disk_t *product = recipe
-                ? pal3_asset_find_game_item(
-                    assets, recipe->product_id
-                ) : 0;
-            pal3_draw_utf8_line(
-                renderer, font,
-                recipe ? pal3_asset_combat_string(
-                    assets, recipe->name_offset
-                ) : "",
-                14, y + 4, color
-            );
-            pal3_draw_utf8_line(
-                renderer, font,
-                ore ? pal3_asset_combat_string(
-                    assets, ore->name_offset
-                ) : "",
-                108, y + 4,
-                recipe && pal3_game_inventory_count(
-                    game, recipe->ore_id
-                ) != 0u ? color : 0xf800u
-            );
-            pal3_draw_text(renderer, 190, y + 8, ">", color);
-            pal3_draw_utf8_line(
-                renderer, font,
-                product ? pal3_asset_combat_string(
-                    assets, product->name_offset
-                ) : "",
-                210, y + 4, color
-            );
-        }
-    }
-    if (count == 0u)
-        pal3_draw_utf8_line(
-            renderer, font, "没有可用项目", 104, 110, 0xbdf7u
-        );
-    pal3_outline_rect(renderer, 8, 198, 148, 34, 0x07ffu);
-    pal3_draw_utf8_line(
-        renderer, font,
-        vm->subgame == PAL3_SCE_SUBGAME_SMELT ? "冶炼" :
-        vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-        vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL ? "出售" :
-        vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-        vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_BUY ? "购买" :
-        vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-        vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_EXHIBIT ? "查看" :
-        "确定",
-        60, 207, 0xffffu
-    );
-    pal3_outline_rect(renderer, 164, 198, 148, 34, 0x7befu);
-    pal3_draw_utf8_line(
-        renderer, font,
-        vm->subgame == PAL3_SCE_SUBGAME_CLOTH ? "必须选择" :
-        vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-        vm->pawnshop_mode != PAL3_SCE_PAWNSHOP_MAIN ? "返回" : "离开",
-        208, 207, 0xbdf7u
-    );
-    if (vm->subgame_status[0] != '\0')
-        pal3_draw_utf8_line(
-            renderer, font, vm->subgame_status,
-            84, 28, 0x07ffu
-        );
-}
-
-static void pal3_clear(pal3_renderer_t *renderer)
-{
+    int black=scene && scene->scn_info;
     u32 y;
     for (y = 0u; y < (u32)pal3_view_height; ++y) {
         u32 red = 32u + y * 44u / (u32)pal3_view_height;
         u32 green = 68u + y * 64u / (u32)pal3_view_height;
         u32 blue = 108u + y * 42u / (u32)pal3_view_height;
-        u16 color = pal3_rgb565(red, green, blue);
+        u16 color = black ? 0u : pal3_rgb565(red, green, blue);
         u32 offset = y * PAL3_LOGICAL_WIDTH;
 #if defined(__mips__) && defined(H1PAL3_NATIVE)
         pal3_accel_clear(renderer->pixels+offset,renderer->depth+offset,color,(u32)pal3_view_width);
@@ -1521,6 +1069,11 @@ static void pal3_clear(pal3_renderer_t *renderer)
         for(x=0;x<(u32)pal3_view_width;++x){renderer->pixels[offset+x]=color;renderer->depth[offset+x]=0xffffu;}
 #endif
     }
+}
+
+static void pal3_clear(pal3_renderer_t *renderer)
+{
+    pal3_clear_scene(renderer,0);
 }
 
 static void pal3_swap_vertex(
@@ -1576,11 +1129,15 @@ static int pal3_setup_edge(
 static __inline__ u16 __attribute__((always_inline))
 pal3_rgb565_average(u16 first, u16 second)
 {
+#if defined(PAL3_AA_PACKED) && PAL3_AA_PACKED
+    return (u16)((first&second)+(((first^second)&0xf7deu)>>1));
+#else
     return (u16)(
         ((first & 0xf7deu) >> 1) +
         ((second & 0xf7deu) >> 1) +
         (first & second & 0x0821u)
     );
+#endif
 }
 
 static __inline__ u16 __attribute__((always_inline))
@@ -1841,6 +1398,7 @@ static void PAL3_RENDER_HOT pal3_raster_half(
     pal3_draw_span_function_t draw_span
 )
 {
+    u32 map_profile_start=P3_MP_SCOPE_NOW();
     s32 y;
     if (start_y < 0) {
         s32 skip = -start_y;
@@ -1872,6 +1430,7 @@ static void PAL3_RENDER_HOT pal3_raster_half(
         right->u += right->du;
         right->v += right->dv;
     }
+    P3_MP_ADD(P3_MP_SCAN,map_profile_start);
 }
 
 static void PAL3_RENDER_HOT pal3_plane_half(pal3_renderer_t *renderer,
@@ -1879,6 +1438,7 @@ static void PAL3_RENDER_HOT pal3_plane_half(pal3_renderer_t *renderer,
     const s32 base[3],const s32 dx[3],const s32 dy[3],s32 origin_y,
     const u16 *texture,u32 texture_size)
 {
+    u32 map_profile_start=P3_MP_SCOPE_NOW();
     s32 y;
     const u32 sx0=(u32)dx[0],sx1=(u32)dx[1],sx2=(u32)dx[2];
     const u32 sy0=(u32)dy[0],sy1=(u32)dy[1],sy2=(u32)dy[2];
@@ -1913,6 +1473,7 @@ static void PAL3_RENDER_HOT pal3_plane_half(pal3_renderer_t *renderer,
         left=(s32)((u32)left+(u32)left_step);right=(s32)((u32)right+(u32)right_step);
         row_z+=sy0;row_u+=sy1;row_v+=sy2;
     }
+    P3_MP_ADD(P3_MP_LINEAR,map_profile_start);
 }
 
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
@@ -1921,6 +1482,7 @@ static void PAL3_RENDER_HOT pal3_plane_half_tiled(pal3_renderer_t *renderer,
     const s32 base[3],const s32 dx[3],const s32 dy[3],s32 origin_y,
     const u16 *texture,u32 texture_size)
 {
+    u32 map_profile_start=P3_MP_SCOPE_NOW();
     s32 y;
     const u32 sx0=(u32)dx[0],sx1=(u32)dx[1],sx2=(u32)dx[2];
     const u32 sy0=(u32)dy[0],sy1=(u32)dy[1],sy2=(u32)dy[2];
@@ -1947,7 +1509,8 @@ static void PAL3_RENDER_HOT pal3_plane_half_tiled(pal3_renderer_t *renderer,
                 u32 d=(u32)((s32)z>>16);
                 if(d<depth[index]) {
                     u16 color=texture[((u>>21)&7u)|((u>>18)&tile_u_mask)|((v>>18)&56u)|((v>>row_shift)&tile_v_mask)];
-                    if(color!=PAL3_ALPHA_KEY_RGB565){pixels[index]=color;depth[index]=(u16)d;}
+                    /* Both tiled mip levels were verified opaque once. */
+                    pixels[index]=color;depth[index]=(u16)d;
                 }
                 z+=sx0;u+=sx1;v+=sx2;
             }
@@ -1955,17 +1518,83 @@ static void PAL3_RENDER_HOT pal3_plane_half_tiled(pal3_renderer_t *renderer,
         left=(s32)((u32)left+(u32)left_step);right=(s32)((u32)right+(u32)right_step);
         row_z+=sy0;row_u+=sy1;row_v+=sy2;
     }
+    P3_MP_ADD(P3_MP_TILED,map_profile_start);
 }
 
 #endif
 
+#if defined(PAL3_TILE_UV_ACCUM) && PAL3_TILE_UV_ACCUM
+#include "pal3_tile_uv_half.inc"
+#endif
+
+#if defined(PAL3_MAP_RAW_OPAQUE) && PAL3_MAP_RAW_OPAQUE
+#if !defined(PAL3_MAP_TILED_TEXTURES) || !PAL3_MAP_TILED_TEXTURES
+#error Raw opaque sampling requires the checked tiled opacity contract
+#endif
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+#error Raw opaque and transposed cache experiments are separate
+#endif
+#ifndef PAL3_MAP_RAW_RATIO
+#define PAL3_MAP_RAW_RATIO 2u
+#endif
+#if PAL3_MAP_RAW_RATIO!=0 && PAL3_MAP_RAW_RATIO!=1 && PAL3_MAP_RAW_RATIO!=2 && PAL3_MAP_RAW_RATIO!=4 && PAL3_MAP_RAW_RATIO!=8
+#error Raw opaque ratio must be 0, 1, 2, 4 or 8
+#endif
+volatile u32 pal3_raw_opaque_stats[4]={0x50335257u,1u};
+#if defined(PAL3_RAW_RUNTIME_TEST) && PAL3_RAW_RUNTIME_TEST
+#include "pal3_raw_runtime_test.inc"
+#endif
+#include "pal3_raw_opaque_half.inc"
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+#include "pal3_color_id_prefix.inc"
+#endif
+#endif
+
+#if defined(__mips__) && defined(PAL3_MXU_RASTER) && PAL3_MXU_RASTER
+#ifndef PAL3_MXU_RASTER_MIN_SPAN
+#define PAL3_MXU_RASTER_MIN_SPAN 64u
+#endif
+volatile u32 pal3_mxu_raster_stats[6]={0x50334d52u,1u};
+#if defined(PAL3_MXU_RASTER_VERIFY) && PAL3_MXU_RASTER_VERIFY
+volatile u32 pal3_mxu_raster_verify[16]={0x50334d56u,0u,0u,0xffffffffu};
+#endif
+#include "pal3_mxu_tiled_half.inc"
+#endif
+#if defined(PAL3_COMMUTE_ORDER) && PAL3_COMMUTE_ORDER
+#include "pal3_commute_half.inc"
+#define PAL3_MAP_HALF(renderer,draw,...) pal3_commute_submit(renderer,draw,__VA_ARGS__)
+#else
+#define PAL3_MAP_HALF(renderer,draw,...) draw(renderer,__VA_ARGS__)
+#endif
 static int __attribute__((noinline,optimize("Os"))) pal3_plane_triangle(pal3_renderer_t *renderer,
     const pal3_raster_vertex_t *a,const pal3_raster_vertex_t *b,const pal3_raster_vertex_t *c,
     const u16 *texture,u32 texture_size,s32 area)
 {
     __typeof__(pal3_plane_half) *draw_half=pal3_plane_half;
+#if defined(PAL3_MAP_RAW_OPAQUE) && PAL3_MAP_RAW_OPAQUE
+    const u16 *canonical_texture=texture;
+#endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
     if(pal3_map_tiled_texture){draw_half=pal3_plane_half_tiled;texture=pal3_map_tiled_texture;}
+#if defined(PAL3_TILE_UV_ACCUM) && PAL3_TILE_UV_ACCUM
+    if(pal3_map_tiled_texture && (texture_size==64u || texture_size==128u))
+#if defined(PAL3_TILE_UV_SPECIALIZE) && PAL3_TILE_UV_SPECIALIZE
+        draw_half=texture_size==64u ? pal3_plane_half_tiled_uv64:pal3_plane_half_tiled_uv128;
+#else
+        draw_half=pal3_plane_half_tiled_uv;
+#endif
+#endif
+#if defined(__mips__) && defined(PAL3_MXU_RASTER) && PAL3_MXU_RASTER
+    if(pal3_map_tiled_texture){
+        s32 lo=a->x,hi=a->x;if(b->x<lo)lo=b->x;if(c->x<lo)lo=c->x;
+        if(b->x>hi)hi=b->x;if(c->x>hi)hi=c->x;
+        if(hi-lo>=(s32)PAL3_MXU_RASTER_MIN_SPAN
+#if defined(PAL3_MXU_RASTER_VERIFY) && PAL3_MXU_RASTER_VERIFY
+            && !pal3_mxu_raster_verify[2]
+#endif
+        )draw_half=pal3_plane_half_tiled_mxu;
+    }
+#endif
 #endif
     s32 dx[3],dy[3],base[3],attr0[3]={a->z,a->u,a->v};
     s32 attr1[3]={b->z,b->u,b->v},attr2[3]={c->z,c->u,c->v};
@@ -1989,17 +1618,64 @@ static int __attribute__((noinline,optimize("Os"))) pal3_plane_triangle(pal3_ren
         dx[index]=(s32)gx;dy[index]=(s32)gy;
         base[index]=(s32)((u32)attr0[index]*65536u-(u32)dx[index]*(u32)a->x);
     }
+#if defined(PAL3_MAP_RAW_OPAQUE) && PAL3_MAP_RAW_OPAQUE
+    if(
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+       pal3_map_opaque_texture
+#else
+       pal3_map_tiled_texture
+#endif
+       && (texture_size==64u || texture_size==128u)){
+        u32 use_raw=1u;
+#if defined(PAL3_RAW_RUNTIME_TEST) && PAL3_RAW_RUNTIME_TEST
+        if(!pal3_raw_runtime_initialized)pal3_raw_runtime_load();
+        use_raw=pal3_raw_runtime_mode!=0u;
+        if(pal3_raw_runtime_mode==2u){
+            u32 du=dx[1]<0?0u-(u32)dx[1]:(u32)dx[1];
+            u32 dv=dx[2]<0?0u-(u32)dx[2]:(u32)dx[2];
+            use_raw=du/2u>=dv;
+        }
+#elif PAL3_MAP_RAW_RATIO!=0
+        u32 du=dx[1]<0?0u-(u32)dx[1]:(u32)dx[1];
+        u32 dv=dx[2]<0?0u-(u32)dx[2]:(u32)dx[2];
+        use_raw=du/PAL3_MAP_RAW_RATIO>=dv;
+#endif
+        if(use_raw){
+            draw_half=texture_size==64u?pal3_plane_half_raw64:pal3_plane_half_raw128;
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+            if(pal3_color_id_owns(renderer))draw_half=pal3_color_id_half;
+#endif
+            texture=canonical_texture;++pal3_raw_opaque_stats[2];
+        }
+        else ++pal3_raw_opaque_stats[3];
+    }
+#endif
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    if(pal3_map_tiled_texture && pal3_map_tiled_transposed){
+        u32 du=dx[1]<0?0u-(u32)dx[1]:(u32)dx[1];
+        u32 dv=dx[2]<0?0u-(u32)dx[2]:(u32)dx[2];
+        if(dv>du){
+            s32 temp=dx[1];dx[1]=dx[2];dx[2]=temp;
+            temp=dy[1];dy[1]=dy[2];dy[2]=temp;
+            temp=base[1];base[1]=base[2];base[2]=temp;
+            texture=pal3_map_tiled_transposed;++pal3_tile_transpose_stats[4];
+        }else ++pal3_tile_transpose_stats[5];
+    }
+#endif
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+    if(draw_half!=pal3_color_id_half)pal3_color_id_barrier(renderer);
+#endif
     long_step=pal3_raster_div((c->x-a->x)*65536,y2);
     if(y1>0) {
         short_step=pal3_raster_div((b->x-a->x)*65536,y1);
         left=right=a->x*65536;
-        draw_half(renderer,a->y,b->y,left,right,area>0 ? long_step:short_step,
+        PAL3_MAP_HALF(renderer,draw_half,a->y,b->y,left,right,area>0 ? long_step:short_step,
             area>0 ? short_step:long_step,base,dx,dy,a->y,texture,texture_size);
     }
     if(c->y>b->y) {
         short_step=pal3_raster_div((c->x-b->x)*65536,c->y-b->y);
         left=(s32)((u32)a->x*65536u+(u32)long_step*(u32)y1);right=b->x*65536;
-        draw_half(renderer,b->y,c->y,area>0 ? left:right,area>0 ? right:left,
+        PAL3_MAP_HALF(renderer,draw_half,b->y,c->y,area>0 ? left:right,area>0 ? right:left,
             area>0 ? long_step:short_step,area>0 ? short_step:long_step,
             base,dx,dy,a->y,texture,texture_size);
     }
@@ -2049,6 +1725,13 @@ static void PAL3_RENDER_HOT pal3_draw_triangle(
         pal3_plane_triangle(renderer,&first,&second,&third,texture,texture_size,cross_value)){
         return;
     }
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+    pal3_color_id_barrier(renderer);
+#endif
+#if defined(PAL3_COMMUTE_ORDER) && PAL3_COMMUTE_ORDER
+    /* Non-planar, blended and filtered draws form an original-order barrier. */
+    pal3_commute_flush();
+#endif
     long_is_left = cross_value > 0;
     if (!pal3_setup_edge(&long_edge, &first, &third, first.y))
         return;
@@ -2097,13 +1780,29 @@ pal3_edge_aa_pair(
     u16 middle;
     u32 da,db,near,far;
     s32 contrast;
+#if !defined(PAL3_AA_PACKED) || !PAL3_AA_PACKED
     da=depth[first];db=depth[second];
     if(da==65535u && db==65535u)return;
+#endif
     contrast=(s32)((a>>11)+((a>>5)&63u)+(a&31u))-
         (s32)((b>>11)+((b>>5)&63u)+(b&31u));
     if(contrast>-12 && contrast<12)return;
+#if defined(PAL3_AA_PACKED) && PAL3_AA_PACKED
+    da=depth[first];db=depth[second];
+    if(da==65535u && db==65535u)return;
+#endif
     near=da<db?da:db;far=da<db?db:da;
     middle=pal3_rgb565_average(a,b);
+#if defined(PAL3_AA_PACKED) && PAL3_AA_PACKED
+    /* Two independent RGB565 lanes; the mask removes every channel's low
+     * bit before shifting, so neither channel nor halfword carries leak. */
+    u32 pair=(u32)a|((u32)b<<16),mid=(u32)middle|((u32)middle<<16);
+    u32 quarters=(pair&mid)+(((pair^mid)&0xf7def7deu)>>1);
+    if(far==65535u || far-near>(near>>3)+8u){
+        if(da<db)pixels[first]=(u16)quarters;
+        else pixels[second]=(u16)(quarters>>16);
+    }else{pixels[first]=(u16)quarters;pixels[second]=(u16)(quarters>>16);}
+#else
     if(far==65535u || far-near>(near>>3)+8u){
         /* Quarter coverage on the nearer surface preserves thin silhouettes. */
         if(da<db)pixels[first]=pal3_rgb565_average(a,middle);
@@ -2113,6 +1812,7 @@ pal3_edge_aa_pair(
         pixels[first]=pal3_rgb565_average(a,middle);
         pixels[second]=pal3_rgb565_average(b,middle);
     }
+#endif
 }
 
 /* One pair per two pixels, with fixed horizontal/vertical directions.
@@ -2159,9 +1859,11 @@ static int PAL3_RENDER_HOT pal3_project(
     pal3_raster_vertex_t *result
 )
 {
+    u32 map_profile_start=P3_MP_SCOPE_NOW();
     s32 focal_length = pal3_camera_focal_length(info,game);
-    if (z <= 30 || z >= 65535)
-        return 0;
+    if (z <= 30 || z >= 65535) {
+        P3_MP_ADD(P3_MP_PROJECT,map_profile_start);return 0;
+    }
     /*
      * P3S packs through P162 encoded a 55-degree vertical FOV (f=230).
      * Retail PAL3 uses a 24.05-degree horizontal FOV at 4:3 (f=751).
@@ -2177,7 +1879,7 @@ static int PAL3_RENDER_HOT pal3_project(
     result->z = z;
     result->u = u;
     result->v = v;
-    return 1;
+    P3_MP_ADD(P3_MP_PROJECT,map_profile_start);return 1;
 }
 
 static s32 pal3_abs_s32(s32 value)
@@ -2461,14 +2163,22 @@ static void pal3_transform_batch(const pal3_game_t *game,
     const pal3_accel_camera_t *camera,const pal3_accel_point_t *src,
     pal3_accel_point_t *dst,u32 count)
 {
+    u32 map_profile_start=P3_MP_SCOPE_NOW();
 #if defined(__mips__) && defined(H1PAL3_NATIVE)
     if(!game->world_rotation_active || game->combat.active){
-        pal3_accel_transform(camera,src,dst,count);return;}
+        P3_MP_EVENT(P3_MP_MXU_BATCHES);
+        P3_MP_ACCEL_BEGIN();
+        pal3_accel_transform(camera,src,dst,count);
+        P3_MP_ACCEL_END();
+        P3_MP_ADD(P3_MP_TRANSFORM,map_profile_start);return;}
 #else
     (void)camera;
 #endif
+    P3_MP_EVENT(P3_MP_SCALAR_BATCHES);
+    P3_MP_COUNT(P3_MP_SCALAR_VERTICES,count);
     for(u32 i=0;i<count;++i)pal3_world_to_camera(game,src[i].x,src[i].y,src[i].z,
         &dst[i].x,&dst[i].y,&dst[i].z);
+    P3_MP_ADD(P3_MP_TRANSFORM,map_profile_start);
 }
 
 static int PAL3_RENDER_HOT pal3_camera_bounds_visible(
@@ -2659,15 +2369,22 @@ static int PAL3_RENDER_HOT pal3_triangle_camera_visible(
 
 #include "pal3_map_cache.inc"
 
-static void PAL3_RENDER_HOT pal3_draw_map(
+static void PAL3_RENDER_HOT pal3_draw_map_subset(
     pal3_renderer_t *renderer,
     const pal3_scene_asset_t *scene,
     const pal3_game_t *game,
-    pal3_render_metrics_t *metrics
+    pal3_render_metrics_t *metrics,
+    u32 subset
 )
 {
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+    pal3_map_opaque_texture=0;
+#endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
     pal3_map_tiled_texture=0;
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    pal3_map_tiled_transposed=0;
+#endif
 #endif
     pal3_accel_camera_t camera;
     pal3_camera_build(game,&camera);
@@ -2707,6 +2424,9 @@ static void PAL3_RENDER_HOT pal3_draw_map(
 #endif
         const pal3_scene_sector_disk_t *sector =
             &scene->sectors[sector_index];
+        /* The encamp camera is fixed. Cache scenery separately while the
+         * five original sitting animations retain their normal depth. */
+        if(subset && ((sector->object_id<5u)!=(subset==2u)))continue;
         s32 offset_x = 0;
         s32 offset_y = 0;
         s32 offset_z = 0;
@@ -2744,6 +2464,15 @@ static void PAL3_RENDER_HOT pal3_draw_map(
                     scene->object_animation_vertices +
                     animation->first_vertex +
                     frame_index * animation->triangle_count * 3u;
+            } else if(animation && pal3_retail_overlay_active && animation->duration_ticks) {
+                const pal3_scn_node_disk_t *node=0;
+                for(u32 n=0;n<scene->node_count;++n)if(scene->nodes[n].index==sector->object_id){node=&scene->nodes[n];break;}
+                if(node && node->node_type==17u && !node->parameters[1]){
+                    u32 delay=15u+(sector->object_id*47u)%90u;
+                    u32 elapsed=(game->logic_ticks+sector->object_id*17u)%(animation->duration_ticks+delay);
+                    u32 frame=elapsed<delay?0u:(elapsed-delay)*(animation->frame_count-1u)/animation->duration_ticks;
+                    animation_frame=scene->object_animation_vertices+animation->first_vertex+frame*animation->triangle_count*3u;
+                }
             }
         }
         if (!pal3_sector_visible(
@@ -2764,6 +2493,7 @@ static void PAL3_RENDER_HOT pal3_draw_map(
             s32 camera_z[3];
             u32 corner;
             if(index==cached_first+cached_count){
+                u32 map_batch_start=P3_MP_SCOPE_NOW();
                 cached_first=index;cached_count=end-index;if(cached_count>16)cached_count=16;
                 if(geometry && !animation_frame)pal3_cached_map_batch(geometry,game,&camera,
                     index,cached_count,offset_x,offset_y,offset_z,cached);
@@ -2779,6 +2509,7 @@ static void PAL3_RENDER_HOT pal3_draw_map(
                 }
                 pal3_transform_batch(game,&camera,source_points,cached,cached_count*3);
                 }
+                P3_MP_ADD(P3_MP_BATCH,map_batch_start);
             }
             pal3_map_point_t *map_points[3];
             if(geometry && !animation_frame){
@@ -2831,11 +2562,26 @@ static void PAL3_RENDER_HOT pal3_draw_map(
 #endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
             pal3_map_tiled_texture=0;
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+            pal3_map_tiled_transposed=0;
+#endif
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+            pal3_map_opaque_texture=geometry && geometry->tiled_slots[triangle->texture] ? 1u:0u;
+#else
             if(geometry && geometry->tiled_textures && geometry->tiled_slots[triangle->texture])
                 pal3_map_tiled_texture=geometry->tiled_textures+
                     ((u32)geometry->tiled_slots[triangle->texture]-1u)*20480u+
                     (triangle_size==64u ? 16384u:0u);
 #endif
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+            if(geometry && geometry->tiled_slots[triangle->texture]){
+                const u16 *page=geometry->transposed_pages[geometry->tiled_slots[triangle->texture]-1u];
+                if(page)pal3_map_tiled_transposed=page+(triangle_size==64u ? 16384u:0u);
+            }
+#endif
+#endif
+            u32 map_triangle_start=P3_MP_SCOPE_NOW();
+            P3_MP_EVENT(P3_MP_TRIANGLES);
             pal3_draw_triangle(
                 renderer,
                 vertex[0],
@@ -2845,10 +2591,35 @@ static void PAL3_RENDER_HOT pal3_draw_map(
                 triangle_size,
                 255u
             );
+            P3_MP_ADD(P3_MP_TRI,map_triangle_start);
         }
     }
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+    pal3_map_opaque_texture=0;
+#endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
     pal3_map_tiled_texture=0;
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    pal3_map_tiled_transposed=0;
+#endif
+#endif
+}
+
+static void PAL3_RENDER_HOT pal3_draw_map(pal3_renderer_t *renderer,
+    const pal3_scene_asset_t *scene,const pal3_game_t *game,pal3_render_metrics_t *metrics)
+{
+#if defined(PAL3_ROW_DEPTH_BOUNDS) && PAL3_ROW_DEPTH_BOUNDS
+    pal3_row_depth_begin(renderer);
+#endif
+#if defined(PAL3_COMMUTE_ORDER) && PAL3_COMMUTE_ORDER
+    pal3_commute_begin(renderer);
+#endif
+    pal3_draw_map_subset(renderer,scene,game,metrics,0u);
+#if defined(PAL3_COMMUTE_ORDER) && PAL3_COMMUTE_ORDER
+    pal3_commute_end();
+#endif
+#if defined(PAL3_ROW_DEPTH_BOUNDS) && PAL3_ROW_DEPTH_BOUNDS
+    pal3_row_depth_end();
 #endif
 }
 
@@ -6020,67 +5791,7 @@ static void __attribute__((noinline, optimize("Oz"))) pal3_draw_menu(
         );
 }
 
-static void pal3_draw_effect_placeholders(
-    pal3_renderer_t *renderer,
-    const pal3_scene_asset_t *scene,
-    const pal3_game_t *game
-)
-{
-    u32 node_index;
-    for (node_index = 0u;
-         node_index < scene->node_count;
-         ++node_index) {
-        const pal3_scn_node_disk_t *node =
-            &scene->nodes[node_index];
-        u16 object_id = node->index;
-        const char *name =
-            scene->scn_strings + node->name_offset;
-        s32 camera_x;
-        s32 camera_y;
-        s32 camera_z;
-        s32 offset_x;
-        s32 offset_y;
-        s32 offset_z;
-        pal3_raster_vertex_t point;
-        if (!pal3_game_object_is_active(
-                game, object_id
-            ) ||
-            (node->node_type != 17u && name[0] != '+'))
-            continue;
-        pal3_game_object_offset(
-            game,
-            object_id,
-            &offset_x,
-            &offset_y,
-            &offset_z
-        );
-        pal3_world_to_camera(
-            game,
-            (node->position_x_q16 >> 16) + offset_x,
-            (node->position_y_q16 >> 16) + offset_y,
-            (node->position_z_q16 >> 16) + offset_z,
-            &camera_x,
-            &camera_y,
-            &camera_z
-        );
-        if (!pal3_project(
-                scene->info, game,
-                camera_x,
-                camera_y,
-                camera_z,
-                0,
-                0,
-                &point
-            ))
-            continue;
-        pal3_fill_rect(
-            renderer, point.x - 2, point.y - 7, 5, 7, 0xfd20u
-        );
-        pal3_fill_rect(
-            renderer, point.x - 1, point.y - 9, 3, 3, 0xffe0u
-        );
-    }
-}
+
 
 static void pal3_draw_fade(
     pal3_renderer_t *renderer, u8 alpha, int white
@@ -6375,10 +6086,7 @@ void pal3_renderer_draw_blade_triangle(pal3_renderer_t *renderer,
 static void pal3_draw_field_hints(pal3_renderer_t *renderer,
     const pal3_asset_bundle_t *assets, const pal3_game_t *game)
 {
-    const pal3_scn_node_disk_t *node;
     pal3_raster_vertex_t point;
-    s32 x, y;
-    u16 color=(game->logic_ticks/8u)&1u ? 0xffe0u : 0xffffu;
     if(game->combat.active) return;
     if(game->encounter_lure_ms) {
         s32 left=PAL3_LOGICAL_WIDTH/2-49;
@@ -6405,43 +6113,7 @@ static void pal3_draw_field_hints(pal3_renderer_t *renderer,
             }
         }
     }
-    node=pal3_game_treasure_hint_node(game,assets);
-    if(!node) return;
-    if(pal3_project_world_point(assets->scene.info,game,
-            node->position_x_q16>>16,(node->position_y_q16>>16)+16,
-            node->position_z_q16>>16,&point) &&
-        point.x>=20 && point.x<=(s32)PAL3_LOGICAL_WIDTH-20 &&
-        point.y>=40 && point.y<=(s32)PAL3_LOGICAL_HEIGHT-40) {
-        x=point.x;y=point.y;
-        pal3_outline_rect(renderer,x-9,y-9,18,18,color);
-        pal3_draw_line(renderer,x,y-11,x-5,y-18,color);
-        pal3_draw_line(renderer,x,y-11,x+5,y-18,color);
-    } else {
-        s32 tx,ty,tz,px,py,pz,dx,dy,ax,ay,ox,oy;
-        pal3_world_to_camera(game,node->position_x_q16>>16,node->position_y_q16>>16,
-            node->position_z_q16>>16,&tx,&ty,&tz);
-        pal3_world_to_camera(game,game->player.world_x_q16>>16,game->player.world_y,
-            game->player.world_z_q16>>16,&px,&py,&pz);
-        dx=tx-px;dy=py-ty;ax=pal3_abs_s32(dx);ay=pal3_abs_s32(dy);
-        if(!ax && !ay)dy=-1,ay=1;
-        s32 rx=PAL3_LOGICAL_WIDTH/2-24,ry=PAL3_LOGICAL_HEIGHT/2-40;
-        if(ax*ry>=ay*rx) {
-            ox=dx<0 ? -rx : rx;oy=dy*rx/ax;
-            x=PAL3_LOGICAL_WIDTH/2+ox;y=PAL3_LOGICAL_HEIGHT/2+oy;
-            pal3_draw_line(renderer,x,y,x+(dx<0 ? 10 : -10),y-7,color);
-            pal3_draw_line(renderer,x,y,x+(dx<0 ? 10 : -10),y+7,color);
-        } else {
-            oy=dy<0 ? -ry : ry;ox=dx*ry/ay;
-            x=PAL3_LOGICAL_WIDTH/2+ox;y=PAL3_LOGICAL_HEIGHT/2+oy;
-            pal3_draw_line(renderer,x,y,x-7,y+(dy<0 ? 10 : -10),color);
-            pal3_draw_line(renderer,x,y,x+7,y+(dy<0 ? 10 : -10),color);
-        }
-    }
-    pal3_draw_utf8_line(renderer,&assets->font,"宝物",
-        pal3_clamp(x-14,14,PAL3_LOGICAL_WIDTH-42),
-        pal3_clamp(y+11,40,PAL3_LOGICAL_HEIGHT-30),color);
-    if(node->nav_layer!=game->player.nav_layer)
-        pal3_draw_metric(renderer,14,27,"FLOOR:",(u32)node->nav_layer+1u);
+
 }
 
 s32 pal3_renderer_pick_role(
@@ -6575,6 +6247,8 @@ int pal3_renderer_pick_ground(
 
 static void pal3_draw_role_emote(
     pal3_renderer_t *renderer,
+    const pal3_asset_bundle_t *assets,
+    const pal3_actor_asset_t *actor, u32 animation_frame, u16 scale_q8,
     const pal3_scene_info_t *scene_info,
     const pal3_game_t *game,
     s32 world_x_q16,
@@ -6582,32 +6256,7 @@ static void pal3_draw_role_emote(
     s16 world_y,
     u16 emoji_id,
     u16 emoji_ticks
-)
-{
-    pal3_raster_vertex_t point;
-    const char *symbol = emoji_id == 5u ? "?" : "!";
-    u16 color = emoji_id == 5u ? 0x07ffu : 0xffe0u;
-    s32 bounce = (s32)((emoji_ticks / 4u) & 3u);
-    if (emoji_ticks == 0u ||
-        !pal3_project_world_point(
-            scene_info,
-            game,
-            world_x_q16 >> 16,
-            (s32)world_y + 150 + bounce,
-            world_z_q16 >> 16,
-            &point
-        ))
-        return;
-    pal3_fill_rect(
-        renderer, point.x - 6, point.y - 7, 12, 14, 0x0841u
-    );
-    pal3_outline_rect(
-        renderer, point.x - 6, point.y - 7, 12, 14, color
-    );
-    pal3_draw_text(
-        renderer, point.x - 2, point.y - 4, symbol, color
-    );
-}
+);
 
 static void pal3_draw_script_effect(
     pal3_renderer_t *renderer,
@@ -6755,11 +6404,11 @@ static void pal3_draw_overlay(
         return;
     }
     if (vm && vm->state == PAL3_SCE_VM_WAIT_ENCAMP) {
-        pal3_draw_encamp(renderer, assets, vm);
+        pal3_draw_retail_encamp(renderer, assets, game, vm);
         return;
     }
     if (vm && vm->state == PAL3_SCE_VM_WAIT_KILL_FLY) {
-        pal3_draw_kill_fly(renderer, assets, vm);
+        pal3_draw_retail_kill_fly(renderer, assets, vm);
         return;
     }
     if (vm && vm->state == PAL3_SCE_VM_WAIT_SHOP) {
@@ -7042,9 +6691,16 @@ int pal3_renderer_init(
     return 0;
 }
 
+#include "pal3_retail_visuals.inc"
+#include "pal3_trade_ui.inc"
+
 void pal3_renderer_release_map_cache(pal3_renderer_t *renderer)
 {
     if(!renderer)return;
+    if(renderer->retail_data){
+        pal3_retail_mini_release(renderer,renderer->retail_data);
+        pal3_retail_scene_release(renderer,renderer->retail_data);
+    }
     pal3_memory_free(renderer->map_pixels);pal3_memory_free(renderer->map_depth);
     renderer->map_pixels=renderer->map_depth=0;renderer->map_capacity=0u;
     pal3_free_map_geometry(renderer);
@@ -7059,6 +6715,7 @@ void pal3_renderer_shutdown(pal3_renderer_t *renderer)
     pal3_movie_unbind_framebuffer(renderer->pixels);
     pal3_game_ui_release();
     pal3_combat_ui_release();
+    pal3_retail_release(renderer);
     pal3_renderer_release_map_cache(renderer);
     if (renderer->actor_points)
         pal3_memory_free(renderer->actor_points);
@@ -7305,8 +6962,21 @@ void pal3_renderer_render(
     u32 ui_start,sample_active=0u;
     if (!renderer || !assets || !game || !metrics)
         return;
+    if(renderer->retail_data && (!vm || vm->state!=PAL3_SCE_VM_WAIT_SUBGAME ||
+        vm->subgame==PAL3_SCE_SUBGAME_APPRAISE)){
+        pal3_retail_render_data_t *d=renderer->retail_data;
+        if(d->trade_page.info || d->trade_model.info)pal3_trade_release(d);
+    }
+    if(renderer->retail_data && (!vm ||
+        (vm->state!=PAL3_SCE_VM_WAIT_ENCAMP && vm->state!=PAL3_SCE_VM_WAIT_KILL_FLY &&
+        !(vm->state==PAL3_SCE_VM_WAIT_SUBGAME && vm->subgame==PAL3_SCE_SUBGAME_APPRAISE)))){
+        pal3_retail_render_data_t *data=renderer->retail_data;
+        if(data->mini_ready || data->camp_game || data->mini[15].info)
+            pal3_retail_mini_release(renderer,data);
+    }
     pal3_view_width=PAL3_LOGICAL_WIDTH;pal3_view_height=PAL3_LOGICAL_HEIGHT;
     pal3_aa_regions=0u;
+    P3_MP_START(game);
     start = pal3_platform_time_ms();
     metrics->ui_ms = 0u;
     metrics->dialog_ms = 0u;
@@ -7316,6 +6986,34 @@ void pal3_renderer_render(
     renderer->bilinear_filter = bilinear_filter ? 1u : 0u;
     renderer->ui_reference = 0u;
     if(!game->combat.active)pal3_combat_ui_release();
+    if(vm && vm->state==PAL3_SCE_VM_WAIT_SUBGAME && (!menu || !menu->open) &&
+        (vm->subgame==PAL3_SCE_SUBGAME_SMELT ||
+         (vm->subgame==PAL3_SCE_SUBGAME_PAWNSHOP &&
+          (vm->pawnshop_mode==PAL3_SCE_PAWNSHOP_SELL ||
+           vm->pawnshop_mode==PAL3_SCE_PAWNSHOP_BUY ||
+           vm->pawnshop_mode==PAL3_SCE_PAWNSHOP_EXHIBIT)))){
+        /* Retail opaque trade pages cover the whole field. In Q13 the
+         * hidden field effect alone can request 6.7 MiB; neither geometry
+         * nor effects should be loaded/drawn behind these modal panels. */
+        pal3_world_planar=0u;renderer->ui_reference=1u;
+        pal3_draw_subgame(renderer,assets,game,vm);
+        pal3_draw_fps(renderer,metrics->fps);
+        metrics->map_ms=metrics->actor_ms=0u;
+        metrics->visible_triangles=metrics->visible_sectors=0u;
+        metrics->ui_ms=metrics->render_ms=pal3_platform_time_ms()-start;
+        pal3_audio_pump(audio);return;
+    }
+    if(vm && vm->state==PAL3_SCE_VM_WAIT_ENCAMP && (!menu || !menu->open)){
+        /* This full-screen subgame owns its 3D backdrop. The story map and
+         * actors would be overwritten, so do not draw them underneath. */
+        pal3_world_planar=0u;
+        renderer->ui_reference=1u;
+        pal3_draw_retail_encamp(renderer,assets,game,vm);
+        metrics->map_ms=metrics->actor_ms=0u;
+        metrics->visible_triangles=metrics->visible_sectors=0u;
+        metrics->ui_ms=metrics->render_ms=pal3_platform_time_ms()-start;
+        pal3_audio_pump(audio);return;
+    }
     if(menu && menu->open && menu->mode!=PAL3_MENU_MODE_CHEST && pal3_game_ui_has_backdrop()) {
         if(pal3_game_ui_draw(renderer,assets,game,menu,edge_aa,bilinear_filter)) {
             metrics->map_ms=metrics->actor_ms=0u;
@@ -7382,7 +7080,7 @@ void pal3_renderer_render(
 #endif
     }
 #endif
-    u32 map_pre_aa=0u,map_replayed=0u;
+    u32 map_pre_aa=0u,map_replayed=0u,map_direct_native=0u;
 #ifdef PAL3_REGIONAL_AA
     map_pre_aa=edge_aa && pal3_view_width!=(s32)PAL3_LOGICAL_WIDTH && !game->combat.active &&
         !game->snow_active && !game->screen_effect_mode && !game->effect_active;
@@ -7391,6 +7089,14 @@ void pal3_renderer_render(
     pal3_map_replay_key_t replay_key;
     u32 replay_eligible=pal3_map_replay_build_key(&replay_key,renderer,&assets->scene,game,
         edge_aa,bilinear_filter,map_pre_aa,sample_active);
+#if defined(PAL3_NATIVE_MAP_DIRECT) && PAL3_NATIVE_MAP_DIRECT && defined(PAL3_DIRECT_MAP_BUFFER) && PAL3_DIRECT_MAP_BUFFER
+    /* During movement the previous map will not be replayed. Draw directly
+     * to the native target and defer building its immutable replay image
+     * until a second frame has the identical key. State 2 records a key
+     * only; it must never be treated as an image-cache hit. */
+    if(replay_eligible && pal3_view_width==PAL3_LOGICAL_WIDTH && pal3_view_height==PAL3_LOGICAL_HEIGHT)
+        map_direct_native=!pal3_map_replay_same_key(renderer,&replay_key);
+#endif
     if(replay_eligible)map_replayed=pal3_map_replay_matches(renderer,&replay_key,metrics);
 #endif
     if(!map_replayed){
@@ -7399,10 +7105,23 @@ void pal3_renderer_render(
          * distinct sample and native targets. No sample release occurs inside
          * clear/map/pre-AA; optional geometry rebuilding owns only geometry. */
         u16 *native_pixels=renderer->pixels,*native_depth=renderer->depth;
-        if(sample_active){renderer->pixels=renderer->map_pixels;renderer->depth=renderer->map_depth;}
+        if(sample_active && !map_direct_native){renderer->pixels=renderer->map_pixels;renderer->depth=renderer->map_depth;}
 #endif
-        pal3_clear(renderer);
+        u32 map_profile_clear=P3_MP_NOW();
+        pal3_clear_scene(renderer,&assets->scene);
+        P3_MP_OUTER_ADD(P3_MP_CLEAR,map_profile_clear);
+        u32 map_profile_draw=P3_MP_NOW();P3_MP_MAP_BEGIN();
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+        pal3_color_id_begin(renderer,assets->scene.triangles);
+#endif
         pal3_draw_map(renderer,&assets->scene,game,metrics);
+#if defined(PAL3_COLOR_ID_PREFIX) && PAL3_COLOR_ID_PREFIX
+        pal3_color_id_finish(renderer);
+#endif
+        P3_MP_OUTER_ADD(P3_MP_MAP,map_profile_draw);P3_MP_MAP_END();
+        u32 map_profile_sky=P3_MP_NOW();
+        pal3_draw_retail_sky(renderer,assets,game,audio);
+        P3_MP_OUTER_ADD(P3_MP_SKY,map_profile_sky);
         if(map_pre_aa){
             aa_start=pal3_platform_time_ms();pal3_apply_edge_aa(renderer,animation_frame);
             metrics->aa_ms=pal3_platform_time_ms()-aa_start;
@@ -7417,7 +7136,11 @@ void pal3_renderer_render(
             pal3_capture_map_sample(renderer);
 #endif
 #if defined(PAL3_MAP_REPLAY) && PAL3_MAP_REPLAY
-            if(replay_eligible)pal3_map_replay_commit(renderer,&replay_key,metrics);
+            if(replay_eligible){
+                pal3_map_replay_commit(renderer,&replay_key,metrics);
+                if(map_direct_native && renderer->map_geometry)
+                    ((pal3_map_geometry_t *)renderer->map_geometry)->replay_valid=2u;
+            }
 #endif
         }
     }
@@ -7425,8 +7148,13 @@ void pal3_renderer_render(
         for(u32 y=0;y<PAL3_LOGICAL_HEIGHT;++y){pal3_aa_left[y]=PAL3_LOGICAL_WIDTH;pal3_aa_right[y]=0u;}
         pal3_aa_regions=1u;
     }
-    if(sample_active)pal3_expand_map_sample(renderer);
+    if(sample_active && !map_direct_native)pal3_expand_map_sample(renderer);
+#if defined(PAL3_NATIVE_MAP_DIRECT) && PAL3_NATIVE_MAP_DIRECT
+    if(map_direct_native)++pal3_native_map_direct_frames;
+    else if(sample_active)++pal3_native_map_cache_frames;
+#endif
     pal3_world_planar=0u;
+    if(!game->combat.active)pal3_draw_retail_overlay(renderer,assets,game,metrics);
     map_end = pal3_platform_time_ms();
     pal3_audio_pump(audio);
     actor_start = pal3_platform_time_ms();
@@ -7508,6 +7236,7 @@ void pal3_renderer_render(
         if (!game->sailing_active || game->sailing_segment == 2u)
             pal3_draw_role_emote(
                 renderer,
+                assets, player_actor, player_frame, game->player.scale_q8,
                 assets->scene.info,
                 game,
                 game->player.world_x_q16,
@@ -7607,6 +7336,7 @@ void pal3_renderer_render(
             );
             pal3_draw_role_emote(
                 renderer,
+                assets, npc_actor, npc_frame, npc->scale_q8,
                 assets->scene.info,
                 game,
                 npc->world_x_q16,
@@ -7621,9 +7351,7 @@ void pal3_renderer_render(
         }
       }
       pal3_draw_destination(renderer,assets,game);
-      pal3_draw_effect_placeholders(
-          renderer, &assets->scene, game
-      );
+      pal3_draw_retail_field(renderer,assets,game);
       pal3_draw_script_effect(
           renderer, assets, assets->scene.info, game
       );
@@ -7676,6 +7404,7 @@ void pal3_renderer_render(
         );
     if(!game->combat.active && !game->sailing_active)pal3_draw_fps(renderer, metrics->fps);
     metrics->render_ms = pal3_platform_time_ms() - start;
+    P3_MP_FINISH();
 }
 
 void pal3_renderer_front_image(pal3_renderer_t *renderer,
@@ -7799,6 +7528,13 @@ static s32 pal3_ui_sine(u32 phase)
 int pal3_renderer_front_model(pal3_renderer_t *r,const pal3_image_asset_t *model,
     s32 cx,s32 cy,u32 span,u32 yaw,u32 frame_q8,int book)
 {
+    return pal3_renderer_front_model_tilt(r,model,cx,cy,span,yaw,
+        book?0:2185,frame_q8,book);
+}
+
+int pal3_renderer_front_model_tilt(pal3_renderer_t *r,const pal3_image_asset_t *model,
+    s32 cx,s32 cy,u32 span,u32 yaw,s32 pitch,u32 frame_q8,int book)
+{
     const pal3_pack_section_t *is,*fs,*ts;
     const pal3_actor_info_t *info;
     const pal3_vec3_disk_t *first,*second;
@@ -7842,7 +7578,8 @@ int pal3_renderer_front_model(pal3_renderer_t *r,const pal3_image_asset_t *model
             y=first[id].y+((s32)second[id].y-first[id].y)*(s32)blend/256;
             z=first[id].z+((s32)second[id].z-first[id].z)*(s32)blend/256;
             rx=(x*cosine+z*sine)/32768;rz=(-x*sine+z*cosine)/32768;
-            ry=book ? y:(y*32051-rz*6813)/32768;
+            s32 ps=pal3_ui_sine((u32)pitch),pc=pal3_ui_sine((u32)pitch+16384u);
+            ry=(y*pc-rz*ps)/32768;rz=(y*ps+rz*pc)/32768;
             v[corner].x=cx+rx*(s32)span/2048;
             v[corner].y=cy-ry*(s32)span/2048;
             v[corner].z=4096-rz;

@@ -12,6 +12,9 @@ extern void pal3_mxu_clear_row(u16 *,u16 *,u32,u32);
 extern void pal3_mxu_idct4(s32 *);
 extern void pal3_mxu_reconstruct(const pal3_accel_block_t *,u32);
 #endif
+#if defined(__mips__) && defined(H1PAL3_NATIVE)
+__attribute__((optimize("O3")))
+#endif
 void pal3_accel_transform(const pal3_accel_camera_t *c,
     const pal3_accel_point_t *src,pal3_accel_point_t *dst,u32 n)
 {

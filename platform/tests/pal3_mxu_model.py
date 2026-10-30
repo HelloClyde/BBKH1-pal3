@@ -13,6 +13,8 @@ def signed(v, bits):
 
 
 def install(machine, payload):
+    isa=os.environ.get('PAL3_MXU_ISA','mxu1')
+    assert isa in ('mxu1','release2'),isa
     if os.environ.get('PAL3_MXU_MODEL')=='native':
         import sys
         sys.path.insert(0,str(__import__('pathlib').Path(__file__).parent))
@@ -32,6 +34,8 @@ def install(machine, payload):
             assert (state['xr'],uc.reg_read(UC_MIPS_REG_CP0_STATUS))==state['saved'], 'MXU/IRQ state leaked'
         if w>>26!=28:return
         op=w&63;xr=state['xr'];a=(w>>6)&15;b=(w>>10)&15;c=(w>>14)&15;d=(w>>18)&15
+        if op==0x06 or (op==0x27 and ((w>>18)&7)>=2) or (op==0x19 and (w>>22)&3):
+            assert isa=='release2', 'JZ4740 MXU Release-1 rejects Release-2 instruction '+hex(w)
         state['operations']+=1
         assert not (uc.reg_read(UC_MIPS_REG_CP0_STATUS)&1),'MXU operation exposed to interrupts'
         if op in (0x2e,0x2f):
@@ -81,6 +85,29 @@ def install(machine, payload):
                     if op==0x34:return (((v&65535)<<sh)&65535)|((((v>>16)<<sh)&65535)<<16)
                     return ((v&65535)>>sh)|((v>>16>>sh)<<16)
                 xr[a]=calc(vb);xr[d]=calc(vc)
+            elif op==0x36:
+                sh=(w>>22)&15;vb,vc=xr[b],xr[c]
+                def arithmetic_half(v):
+                    return ((signed(v&65535,16)>>sh)&65535)|(((signed(v>>16,16)>>sh)&65535)<<16)
+                xr[a]=arithmetic_half(vb);xr[d]=arithmetic_half(vc)
+            elif op==0x06:
+                assert (w>>18)&7==1 and not ((w>>21)&31)
+                vb,vc=xr[b],xr[c]
+                xr[a]=int(signed(vb&65535,16)<signed(vc&65535,16))|(
+                    int(signed(vb>>16,16)<signed(vc>>16,16))<<16)
+            elif op==0x27:
+                assert not ((w>>21)&31) and (w>>18)&7 in (6,7)
+                vb,vc=xr[b],xr[c]
+                xr[a]=(vb|vc) if (w>>18)&7==6 else (vb^vc)
+            elif op==0x19:
+                sub=(w>>22)&3;assert sub in (0,2)
+                vb,vc=xr[b],xr[c];va,vd=xr[a],xr[d];pattern=(w>>24)&3
+                if sub==0:
+                    xr[a]=(va+(vb-vc if pattern&2 else vb+vc))&0xffffffff
+                    xr[d]=(vd+(vb-vc if pattern&1 else vb+vc))&0xffffffff
+                else:
+                    xr[a]=(va-vb if pattern&2 else va+vb)&0xffffffff
+                    xr[d]=(vd-vc if pattern&1 else vd+vc)&0xffffffff
             elif op==0x0a:
                 assert (w>>22)&15==0
                 vb,vc=xr[b],xr[c]

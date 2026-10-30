@@ -192,6 +192,42 @@ int bda_main(void)
     CHECK(guard_input(&input, 11u, PAL3_ACTION_UP, 0), 202u);
     CHECK(guard_input(&input, 30u, PAL3_ACTION_CONFIRM, 0), 203u);
     CHECK(guard_input(&input, 100u, 0u, 1), 204u);
+    /* A returning script consumes only its closing Z. Camera and WASD
+       work in the very next poll, even while Z is still physically held. */
+    POLL(31u, PAL3_ACTION_CONFIRM, PAL3_ACTION_CONFIRM, 0u);
+    pal3_input_consume_modal(&input);
+    CHECK(input.accepting && !input.held && !input.pressed, 210u);
+    POLL(200u, PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT,
+         PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT, 0u);
+    for (i = 0u; i < 40u; ++i)
+        POLL(200u, PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT, 0u, 0u);
+    POLL(201u, PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT, 0u,
+         PAL3_ACTION_CONFIRM);
+    POLL(200u, PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT | PAL3_ACTION_CONFIRM,
+         PAL3_ACTION_CONFIRM, 0u);
+    POLL(0u, 0u, 0u, PAL3_ACTION_UP | PAL3_ACTION_CAMERA_RIGHT | PAL3_ACTION_CONFIRM);
+
+    /* A closing touch cannot fall through onto the world. A lift followed
+       by a new tap is immediately usable, with no all-input quiet timer. */
+    POLL(100u, 0u, 0u, 0u);
+    CHECK(input.pointer_down, 211u);
+    pal3_input_consume_modal(&input);
+    for (i = 0u; i < 6u; ++i) {
+        POLL(100u, 0u, 0u, 0u);
+        CHECK(!input.pointer_down && input.raw_touch_down, 212u);
+    }
+    POLL(202u, PAL3_ACTION_CAMERA_RIGHT, PAL3_ACTION_CAMERA_RIGHT, 0u);
+    CHECK(!input.pointer_down, 213u);
+    POLL(4u, PAL3_ACTION_CAMERA_RIGHT, 0u, 0u);
+    POLL(203u, PAL3_ACTION_CAMERA_RIGHT, 0u, 0u);
+    CHECK(input.pointer_down && input.pointer_x == 400u && input.pointer_y == 210u, 214u);
+    pal3_input_consume_modal(&input);
+    POLL(204u, PAL3_ACTION_CAMERA_RIGHT, 0u, 0u);
+    CHECK(input.pointer_down && input.pointer_x == 390u, 215u);
+    POLL(0u, 0u, 0u, PAL3_ACTION_CAMERA_RIGHT);
+    pal3_input_consume_modal(&input); /* Automatic caption expiry: nothing held. */
+    POLL(31u, PAL3_ACTION_CONFIRM, PAL3_ACTION_CONFIRM, 0u);
+    POLL(0u, 0u, 0u, PAL3_ACTION_CONFIRM);
     CHECK(!h1pal3_is_closing(), 205u);
     h1pal3_keyboard_result = 0x600du;
     return 0;

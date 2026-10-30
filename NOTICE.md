@@ -9,6 +9,10 @@
 原有 Apache-2.0 文件保留其原许可证和署名。H1 SDK 位于固定子模块 `sdk/`，
 构建直接引用其头文件；H1 版不链接 9588 固件地址或 9588 SDK 二进制。
 
+`platform/pal3_lcd565.inc`、`.h` 改编自本工作区 H1 PS1 的 RGB565 LCD 所有权后端，
+保留 GPL-2.0-or-later；组合程序按 GPL-3.0-or-later。来源摘要和适配说明见
+`docs/LCD565-INVESTIGATION-20261029.md`。
+
 H.264 视频解码使用 Android/Hantro 衍生的 tinyh264/h264bsd C 解码器（Apache-2.0），
 固定于 `udevbe/tinyh264` 的 `524a702b6d98f8b9271238fdda9a064a1e6861e7`。
 原许可、来源及 H1 适配记录保留于 `reference/tinyh264/`，原文件署名保留在源码中。

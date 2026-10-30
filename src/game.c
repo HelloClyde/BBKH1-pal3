@@ -50,7 +50,7 @@
 #define PAL3_DIAGONAL_Q15 23170
 #define PAL3_SCRIPT_WALK_Q16_PER_TICK 196608
 #define PAL3_SCRIPT_RUN_Q16_PER_TICK 393216
-#define PAL3_EMOJI_DURATION_TICKS 60u
+#include "pal3_emote.h"
 #define PAL3_EFFECT_DURATION_TICKS 45u
 #define PAL3_COMBAT_ACTION_DURATION_TICKS 12u
 #define PAL3_COMBAT_AUTO_TARGET_ALLY 0x80u
@@ -3197,7 +3197,9 @@ int pal3_game_init_menu_trial(
     pal3_copy_action(game->player.action_name, "J01");
     game->active_trigger_node = PAL3_NO_TRIGGER_NODE;
     game->controlled_actor_id = 0;
-    game->camera_mode = PAL3_CAMERA_FOLLOW;
+    game->camera_default_option = assets->scene.scn_info &&
+        assets->scene.scn_info->global_scene_index == PAL3_SCN_TYPE_INDOOR;
+    pal3_game_camera_default(game);
     game->triggers_enabled = 1u;
     pal3_game_world_rotation_reset(game);
     if (pal3_game_progression_reset(game, assets) != 0)
@@ -3232,6 +3234,8 @@ void pal3_game_scene_changed(
     if (!game || !assets)
         return;
     game->touch_destination_active=0u;
+    game->camera_default_option = assets->scene.scn_info &&
+        assets->scene.scn_info->global_scene_index == PAL3_SCN_TYPE_INDOOR;
     bda_memset(game->npcs, 0, sizeof(game->npcs));
     game->player.collision_disabled = 0u;
     game->npc_count = 0u;
@@ -3291,6 +3295,7 @@ void pal3_game_scene_changed(
     if (game->sailing_active) {
         (void)pal3_game_sailing_place_player(game, assets);
     }
+    pal3_game_camera_default(game);
     pal3_game_init_npcs(game, assets);
     pal3_game_party_trail_reset(game);
 }
@@ -3411,6 +3416,37 @@ void pal3_game_camera_default(pal3_game_t *game)
     game->camera_rotate_duration_ticks = 0u;
     game->camera_focus_object_active = 0u;
     game->camera_mode = PAL3_CAMERA_FOLLOW;
+    if (game->camera_default_option != 0u) {
+        /* Retail presets 1..3: pitch -19.48 degrees, yaw +33.24/-33.24/0,
+         * distance 688 and look-at height 32. Basis sampled from the retail
+         * camera math offline; no floating point in the H1 frame loop. */
+        static const s16 basis[3][9] = {
+            {27406,0,17961,5990,30891,-9139,16933,-10927,-25837},
+            {27406,0,-17961,-5990,30891,-9139,-16933,-10927,-25837},
+            {32767,0,0,0,30891,-10927,0,-10927,-30891}
+        };
+        const s16 *b=basis[game->camera_default_option-1u];
+        game->camera_right_x_q15=b[0];game->camera_right_y_q15=b[1];game->camera_right_z_q15=b[2];
+        game->camera_up_x_q15=b[3];game->camera_up_y_q15=b[4];game->camera_up_z_q15=b[5];
+        game->camera_forward_x_q15=b[6];game->camera_forward_y_q15=b[7];game->camera_forward_z_q15=b[8];
+        game->camera_distance_q16=688*65536;
+        game->camera_eye_x_q16=game->player.world_x_q16-(s32)b[6]*1376;
+        game->camera_eye_y_q16=((s32)game->player.world_y+32)*65536-(s32)b[7]*1376;
+        game->camera_eye_z_q16=game->player.world_z_q16-(s32)b[8]*1376;
+        game->camera_focus_object_id=0u;
+        game->camera_focus_last_x_q16=game->player.world_x_q16;
+        game->camera_focus_last_y_q16=(s32)game->player.world_y*65536;
+        game->camera_focus_last_z_q16=game->player.world_z_q16;
+        game->camera_focus_object_active=2u;
+        game->camera_mode=PAL3_CAMERA_SCRIPT;
+    }
+}
+
+void pal3_game_camera_preset(pal3_game_t *game, s32 option)
+{
+    if (!game || option<0 || option>3) return;
+    game->camera_default_option=(u8)option;
+    pal3_game_camera_default(game);
 }
 
 void pal3_game_camera_follow(pal3_game_t *game, int follow)
@@ -3616,7 +3652,8 @@ static void pal3_camera_state_save(
     state->forward_y_q15 = game->camera_forward_y_q15;
     state->forward_z_q15 = game->camera_forward_z_q15;
     state->mode = game->camera_mode;
-    state->reserved = 0u;
+    state->reserved = game->camera_default_option |
+        ((game->camera_focus_object_active>=2u && !game->camera_focus_object_id) ? 0x80u : 0u);
 }
 
 static void pal3_camera_state_restore(
@@ -3642,6 +3679,14 @@ static void pal3_camera_state_restore(
     game->camera_rotate_duration_ticks = 0u;
     game->camera_focus_object_active = 0u;
     game->camera_mode = state->mode;
+    game->camera_default_option=state->reserved&3u;
+    if (state->reserved&0x80u) {
+        game->camera_focus_object_id=0u;
+        game->camera_focus_last_x_q16=game->player.world_x_q16;
+        game->camera_focus_last_y_q16=(s32)game->player.world_y*65536;
+        game->camera_focus_last_z_q16=game->player.world_z_q16;
+        game->camera_focus_object_active=2u;
+    }
 }
 
 int pal3_game_camera_push(pal3_game_t *game)
@@ -6531,14 +6576,14 @@ int pal3_game_role_emote(
         return -1;
     if (pal3_game_role_is_player(game, role_id)) {
         game->player.emoji_id = emoji_id;
-        game->player.emoji_ticks = PAL3_EMOJI_DURATION_TICKS;
+        game->player.emoji_ticks = pal3_emote_duration(emoji_id);
         return 0;
     }
     npc = pal3_game_find_npc(game, role_id);
     if (!npc)
         return -2;
     npc->emoji_id = emoji_id;
-    npc->emoji_ticks = PAL3_EMOJI_DURATION_TICKS;
+    npc->emoji_ticks = pal3_emote_duration(emoji_id);
     return 0;
 }
 
@@ -7532,10 +7577,16 @@ int pal3_game_encamp_apply(
             ? member->current_hp : 0;
         if (current > maximum)
             current = maximum;
-        /* Exact ceil(maximum * percent / 100) without 64-bit division. */
-        amount = (u32)maximum / 100u * recovery_percent +
-            (((u32)maximum % 100u) * recovery_percent + 99u) /
-                100u;
+        /* Retail 0x52d456 uses binary32 0.01 with x87 precision, then
+         * truncates to an integer. The rational constant also preserves
+         * boundary cases such as 200 * 50% -> 99, without soft floats. */
+        amount = (u32)(((unsigned long long)(u32)maximum *
+            recovery_percent * 10737418u) >> 30);
+        /* Original 0x52d309..0x52d41c gives a matched girl one extra
+         * recovery before the ordinary party recovery, plus favor below. */
+        if(matched_role_id>0 && matched_role_id<4 &&
+            member->actor_id==pal3_party_combat_actor((u32)matched_role_id))
+            amount*=2u;
         if (amount >= (u32)(maximum - current))
             member->current_hp = maximum;
         else
@@ -12840,8 +12891,19 @@ void pal3_game_field_effects_tick(pal3_game_t *game)
         game->encounter_lure_ms = game->encounter_lure_ms > 33u
             ? game->encounter_lure_ms - 33u : 0u;
     }
-    if (game->treasure_hint_ticks && --game->treasure_hint_ticks == 0u)
-        game->treasure_hint_object = 0u;
+    if (game->treasure_hint_ticks) {
+        --game->treasure_hint_ticks;
+        if(game->treasure_hint_ticks==30u) {
+            /* Retail queue: pan to the hidden item, return to the player,
+             * wait one second, then release the camera and player controls. */
+            pal3_camera_state_restore(game,&game->treasure_hint_camera);
+            pal3_game_camera_follow(game,0);
+        }
+        if(!game->treasure_hint_ticks) {
+            pal3_camera_state_restore(game,&game->treasure_hint_camera);
+            game->treasure_hint_object=0u;
+        }
+    }
 }
 
 static pal3_outside_item_result_t pal3_field_scene_item(
@@ -12870,12 +12932,32 @@ static pal3_outside_item_result_t pal3_field_scene_item(
         if (node->node_type != 24u ||
             !slot || game->objects[node->index].disabled ||
             pal3_progress_bit(game->pickup_taken_words, slot)) continue;
-        if (game->treasure_hint_ticks && game->treasure_hint_object == node->index + 1u)
+        if (game->treasure_hint_ticks || pal3_game_camera_animation_active(game))
             return PAL3_OUTSIDE_ITEM_NO_EFFECT;
         if (pal3_game_inventory_remove(game, item_id, 1u) != 0)
             return PAL3_OUTSIDE_ITEM_NOT_OWNED;
         game->treasure_hint_object = node->index + 1u;
-        game->treasure_hint_ticks = 300u;
+        pal3_camera_state_save(game,&game->treasure_hint_camera);
+        pal3_game_camera_follow(game,0);
+        s32 focus_x=game->camera_eye_x_q16+pal3_div_s64_s32(
+            (long long)game->camera_forward_x_q15*game->camera_distance_q16,32768);
+        s32 focus_y=game->camera_eye_y_q16+pal3_div_s64_s32(
+            (long long)game->camera_forward_y_q15*game->camera_distance_q16,32768);
+        s32 focus_z=game->camera_eye_z_q16+pal3_div_s64_s32(
+            (long long)game->camera_forward_z_q15*game->camera_distance_q16,32768);
+        s32 dx=(node->position_x_q16-focus_x)>>16;
+        s32 dy=(node->position_y_q16-focus_y)>>16;
+        s32 dz=(node->position_z_q16-focus_z)>>16;
+        u32 distance=pal3_npc_sqrt((unsigned long long)(long long)dx*dx+
+            (unsigned long long)(long long)dy*dy+(unsigned long long)(long long)dz*dz);
+        u32 ticks=distance*3u/5u;
+        if(!ticks)ticks=1u;
+        if(ticks>1800u)ticks=1800u;
+        pal3_game_camera_move(game,game->camera_eye_x_q16+dx*65536,
+            game->camera_eye_y_q16+dy*65536,game->camera_eye_z_q16+dz*65536,ticks,0);
+        game->treasure_hint_ticks=(u16)(ticks+30u);
+        game->touch_destination_active=0u;
+        game->player.moving=0u;
         return PAL3_OUTSIDE_ITEM_OK;
     }
     return PAL3_OUTSIDE_ITEM_NO_EFFECT;
@@ -16108,6 +16190,13 @@ void pal3_game_update(
 
     if (!game || !assets || !input)
         return;
+    if(game->treasure_hint_ticks) {
+        ++game->logic_ticks;
+        pal3_game_advance_script_state(game,assets);
+        pal3_game_field_effects_tick(game);
+        game->scene_touch_latched=input->pointer_down;
+        return;
+    }
     if (!input->pointer_down)
         game->scene_touch_latched = 0u;
     else if (!game->triggers_enabled)
@@ -16200,7 +16289,7 @@ void pal3_game_update(
         game->player.moving = 0u;
         return;
     }
-    if (!game->sailing_active && (input->held & (
+    if (!game->sailing_active && !game->camera_default_option && (input->held & (
             PAL3_ACTION_CAMERA_LEFT | PAL3_ACTION_CAMERA_RIGHT |
             PAL3_ACTION_CAMERA_UP | PAL3_ACTION_CAMERA_DOWN
         )) != 0u) {

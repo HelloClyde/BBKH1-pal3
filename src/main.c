@@ -35,9 +35,6 @@ static void pal3_lod_audio_pump(void *context)
 #define PAL3_AUTOTEST_V2_SIZE 176u
 #define PAL3_AUTOTEST_V1_VERSION 1u
 #define PAL3_AUTOTEST_V1_SIZE 160u
-#define PAL3_GAMEPLAY_RELEASE_GUARD_MS 2000u
-#define PAL3_GAMEPLAY_RELEASE_QUIET_POLLS 20u
-#define PAL3_GAMEPLAY_CONFIRM_COOLDOWN_STEPS 90u
 #define PAL3_RUN_LOAD_FAILED 50
 #define PAL3_RUN_RETURN_TITLE 51
 #define PAL3_PERF_WINDOW_MS 2000u
@@ -1110,6 +1107,9 @@ static int pal3_run_error(
     pal3_asset_result_t asset_result
 )
 {
+#if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    h1pal3_lcd565_request(0);
+#endif
     pal3_renderer_t renderer;
     pal3_input_state_t input;
     pal3_rotation_t rotation = PAL3_ROTATE_CW;
@@ -1147,6 +1147,9 @@ static pal3_title_choice_t pal3_run_title(
     const char *status
 )
 {
+#if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    h1pal3_lcd565_request(0);
+#endif
     return (pal3_title_choice_t)pal3_frontend_run(platform, assets, status);
 }
 
@@ -1244,8 +1247,6 @@ pal3_run_game(
     u32 pending_logic_released = 0u;
     u32 vm_trigger_count = 0u;
     u32 released_vm_completion_count = 0u;
-    u32 observed_input_completion_count = 0u;
-    u32 gameplay_release_accept_time = 0u;
     u32 pending_autotest_proc = 0u;
     u32 pending_autotest_followup = 0u;
     u32 post_scene_autotest_proc = 0u;
@@ -1265,12 +1266,9 @@ pal3_run_game(
     u8 autotest_effect_metrics_logged = 0u;
     u8 autotest_global_final_logged = 0u;
     u8 previous_raw_touch_down = 0u;
-    u8 gameplay_release_quiet_polls = 0u;
-    u8 gameplay_confirm_cooldown_steps = 0u;
     u8 new_game_phase = PAL3_NEW_GAME_NONE;
     int autotest_enabled;
     int startup_input_pending = 1;
-    int gameplay_release_pending = 0;
     int menu_exit_pending = 0;
     int return_to_title = 0;
     int running = 1;
@@ -1775,32 +1773,6 @@ pal3_run_game(
             );
         }
         previous_raw_touch_down = input.raw_touch_down;
-        if (vm.completed_procedures !=
-            observed_input_completion_count) {
-            /* The first packet sampled after any VM frame completion can be
-             * a second edge from the physical key that closed its final
-             * modal.  It may not cross that VM lifecycle into world/NPC
-             * interaction; directions remain available. */
-            input.held &= ~PAL3_ACTION_CONFIRM;
-            input.pressed &= ~PAL3_ACTION_CONFIRM;
-            input.released &= ~PAL3_ACTION_CONFIRM;
-            pending_logic_pressed &= ~PAL3_ACTION_CONFIRM;
-            pending_logic_released &= ~PAL3_ACTION_CONFIRM;
-            observed_input_completion_count =
-                vm.completed_procedures;
-        }
-        if (gameplay_release_pending) {
-            if (input.raw_keys == 0u && !input.raw_touch_down &&
-                input.held == 0u && input.pressed == 0u) {
-                if (gameplay_release_quiet_polls <
-                    PAL3_GAMEPLAY_RELEASE_QUIET_POLLS)
-                    ++gameplay_release_quiet_polls;
-            } else {
-                gameplay_release_quiet_polls = 0u;
-            }
-        } else {
-            gameplay_release_quiet_polls = 0u;
-        }
         pal3_audio_pump(&audio);
         if (startup_input_pending) {
             if ((s32)(now - startup_input_release_time) >= 0 &&
@@ -1816,7 +1788,7 @@ pal3_run_game(
         }
         pending_logic_pressed |= input.pressed;
         pending_logic_released |= input.released;
-        if (!menu.open && !game.combat.active &&
+        if (!menu.open && !game.combat.active && !game.treasure_hint_ticks &&
             (input.pressed & PAL3_ACTION_MENU)) {
             if (vm.state == PAL3_SCE_VM_IDLE) {
                 pal3_menu_open(&menu, &input);
@@ -2027,71 +1999,16 @@ pal3_run_game(
             if (menu.open &&
                 menu.mode == PAL3_MENU_MODE_CUTSCENE)
                 goto logic_step_complete;
-            if (vm_blocked_before && logic_input.pressed != 0u) {
-                /* A modal confirmation belongs exclusively to the VM.  Arm
-                 * the gameplay gate before the VM consumes it.  Requiring a
-                 * raw-input release here would also suppress the next
-                 * authored modal after a scene resume; the completion path
-                 * below performs that raw release once the VM returns idle. */
-                gameplay_release_pending = 1;
-                gameplay_release_quiet_polls = 0u;
-                if (logic_input.pressed & PAL3_ACTION_CONFIRM)
-                    gameplay_confirm_cooldown_steps =
-                        PAL3_GAMEPLAY_CONFIRM_COOLDOWN_STEPS;
-                gameplay_release_accept_time =
-                    now + PAL3_GAMEPLAY_RELEASE_GUARD_MS;
-            }
             if (!vm_blocked_before &&
                 vm.completed_procedures !=
                     released_vm_completion_count) {
-                pal3_input_require_release(&input);
-                gameplay_release_pending = 1;
-                gameplay_release_quiet_polls = 0u;
-                gameplay_confirm_cooldown_steps =
-                    PAL3_GAMEPLAY_CONFIRM_COOLDOWN_STEPS;
-                gameplay_release_accept_time =
-                    now + PAL3_GAMEPLAY_RELEASE_GUARD_MS;
+                pal3_input_consume_modal(&input);
+                pal3_input_consume_modal(&logic_input);
                 released_vm_completion_count =
                     vm.completed_procedures;
-                logic_input.held = 0u;
-                logic_input.pressed = 0u;
-                logic_input.released = 0u;
-                logic_input.pointer_down = 0u;
             }
             game_input = logic_input;
-            if (gameplay_confirm_cooldown_steps != 0u) {
-                game_input.held &= ~PAL3_ACTION_CONFIRM;
-                game_input.pressed &= ~PAL3_ACTION_CONFIRM;
-                game_input.released &= ~PAL3_ACTION_CONFIRM;
-                --gameplay_confirm_cooldown_steps;
-            }
-            if (gameplay_release_pending &&
-                (s32)(now - gameplay_release_accept_time) >= 0 &&
-                gameplay_release_quiet_polls >=
-                    PAL3_GAMEPLAY_RELEASE_QUIET_POLLS &&
-                input.accepting &&
-                input.held == 0u && input.pressed == 0u &&
-                input.raw_keys == 0u && !input.raw_touch_down)
-                gameplay_release_pending = 0;
-            /* A direction pressed after the VM has returned to IDLE is an
-             * unambiguous new gameplay action: authored modal dismissal uses
-             * CONFIRM, never a direction.  Let that deliberate movement end
-             * the release gate even if a firmware revision keeps stale raw
-             * event bits after the authoritative physical packet is clear. */
-            if (gameplay_release_pending && !vm_blocked_before &&
-                (game_input.held & (
-                    PAL3_ACTION_LEFT | PAL3_ACTION_RIGHT |
-                    PAL3_ACTION_UP | PAL3_ACTION_DOWN
-                )) != 0u &&
-                (game_input.held & (
-                    PAL3_ACTION_CONFIRM | PAL3_ACTION_CANCEL |
-                    PAL3_ACTION_MENU
-                )) == 0u) {
-                gameplay_release_pending = 0;
-                gameplay_release_quiet_polls = 0u;
-            }
-            gameplay_blocked = vm_blocked_before || menu.open ||
-                gameplay_release_pending;
+            gameplay_blocked = vm_blocked_before || menu.open;
             if (game.combat.active) {
                 u8 previous_combat_phase = game.combat.phase;
                 u8 previous_result_page = game.combat.result_page;
@@ -2612,30 +2529,24 @@ logic_step_complete:
              * scene. Do not execute another logic step or draw that state. */
             if(!running)break;
 #endif
-            if (vm.completed_procedures != vm_completed_before)
-                gameplay_confirm_cooldown_steps =
-                    PAL3_GAMEPLAY_CONFIRM_COOLDOWN_STEPS;
             /* A procedure can return to IDLE in the scene-resume update
              * below the primary VM update (Q05/509 does this after its
              * second LoadScene).  Apply the release edge at the end of the
-             * whole logic step so no completion path can reuse CONFIRM as a
-             * nearby world interaction. */
+             * whole logic step so no completion path can reuse its closing
+             * key/touch as a world interaction. Only that held input waits
+             * for release; a new click or camera/movement key works at once. */
             if (!pal3_sce_vm_blocks_gameplay(&vm) &&
                 (vm_blocked_before ||
                  vm.completed_procedures != vm_completed_before)) {
-                pal3_input_require_release(&input);
-                gameplay_release_pending = 1;
-                gameplay_release_quiet_polls = 0u;
-                gameplay_confirm_cooldown_steps =
-                    PAL3_GAMEPLAY_CONFIRM_COOLDOWN_STEPS;
-                gameplay_release_accept_time =
-                    now + PAL3_GAMEPLAY_RELEASE_GUARD_MS;
+                pal3_input_consume_modal(&input);
+                pal3_input_consume_modal(&logic_input);
                 released_vm_completion_count =
                     vm.completed_procedures;
+                /* This packet was projected as modal navigation. Re-poll
+                 * before using its directions as world camera controls. */
                 logic_input.held = 0u;
                 logic_input.pressed = 0u;
                 logic_input.released = 0u;
-                logic_input.pointer_down = 0u;
             }
             pending_logic_pressed = 0u;
             pending_logic_released = 0u;
@@ -2725,6 +2636,9 @@ logic_step_complete:
             &metrics
         );
         present_start = pal3_platform_time_ms();
+#if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+        h1pal3_lcd565_request(!menu.open && !vm.movie.active && !PAL3_PLATFORM_CLOSING());
+#endif
         (void)pal3_platform_present(
             platform, pal3_renderer_pixels(&renderer), rotation
         );
@@ -2854,6 +2768,9 @@ logic_step_complete:
             last_log_frame = metrics.frame_count;
         }
     }
+#if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    h1pal3_lcd565_request(0);
+#endif
     pal3_log_u32(PAL3_LOG_FINAL "FRAMES=", metrics.frame_count);
 #if PAL3_ACTOR_LOD
     pal3_log_u32("ACTOR_LOD_SWAPS=",assets->actor_lod_swaps);

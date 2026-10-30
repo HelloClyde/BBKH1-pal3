@@ -191,7 +191,7 @@ u32 pal3_sce_vm_smelt_recipe_count(
             );
         if (game->inventory[index].count != 0u && item &&
             item->item_type == 12u && item->ore_id != 0u &&
-            item->product_id != 0u)
+            item->product_id != 0u && pal3_game_inventory_count(game,item->ore_id))
             ++count;
     }
     return count;
@@ -215,7 +215,7 @@ const pal3_game_item_disk_t *pal3_sce_vm_smelt_recipe(
             );
         if (game->inventory[inventory_index].count == 0u || !item ||
             item->item_type != 12u || item->ore_id == 0u ||
-            item->product_id == 0u)
+            item->product_id == 0u || !pal3_game_inventory_count(game,item->ore_id))
             continue;
         if (index == 0u)
             return item;
@@ -1064,13 +1064,11 @@ static int pal3_shop_transact(
     return 1;
 }
 
-static u8 pal3_encamp_recovery_percent(u32 pointer_step)
+/* Native wheel sectors: 0,30,50,75,100 percent; half the wheel is zero. */
+static u8 pal3_encamp_recovery_percent(u32 angle)
 {
-    static const u8 recovery[PAL3_ENCAMP_POINTER_STEPS] = {
-        10u, 20u, 30u, 40u, 50u, 60u, 75u, 100u,
-        75u, 60u, 50u, 40u, 30u, 20u, 10u, 5u
-    };
-    return recovery[pointer_step % PAL3_ENCAMP_POINTER_STEPS];
+    u32 sector=65536u-(angle&65535u);
+    return sector<=32768u?0u:sector<=49152u?30u:sector<=58000u?50u:sector<=64480u?75u:100u;
 }
 
 static u32 pal3_encamp_active_roles(
@@ -1105,128 +1103,7 @@ static int pal3_encamp_refresh_head(
     return 0;
 }
 
-static int pal3_kill_fly_spawn(pal3_sce_vm_t *vm)
-{
-    pal3_sce_kill_fly_target_t *target = 0;
-    u32 index;
-    u32 random;
-    for (index = 0u;
-         index < PAL3_SCE_KILL_FLY_TARGET_CAPACITY;
-         ++index) {
-        if (vm->kill_fly_targets[index].kind == 0u) {
-            target = &vm->kill_fly_targets[index];
-            break;
-        }
-    }
-    if (!target)
-        return 0;
-    random = pal3_vm_random_u32(vm);
-    target->x = (s16)(8u + random % 280u);
-    target->y = (s16)(
-        PAL3_SCE_KILL_FLY_PLAY_TOP +
-        (pal3_vm_random_u32(vm) % 112u)
-    );
-    target->velocity_x = (s16)(
-        (s32)(pal3_vm_random_u32(vm) % 5u) - 2
-    );
-    target->velocity_y = (s16)(
-        (s32)(pal3_vm_random_u32(vm) % 5u) - 2
-    );
-    if (target->velocity_x == 0)
-        target->velocity_x = (random & 1u) ? 1 : -1;
-    if (target->velocity_y == 0)
-        target->velocity_y = (random & 2u) ? 1 : -1;
-    target->life_ticks = (u8)(
-        90u + pal3_vm_random_u32(vm) % 91u
-    );
-    target->kind =
-        (pal3_vm_random_u32(vm) & 7u) == 0u ? 2u : 1u;
-    return 1;
-}
-
-static void pal3_kill_fly_begin(pal3_sce_vm_t *vm)
-{
-    u32 index;
-    bda_memset(
-        vm->kill_fly_targets,
-        0,
-        sizeof(vm->kill_fly_targets)
-    );
-    vm->kill_fly_ticks = 0u;
-    vm->kill_fly_reward = 0u;
-    vm->kill_fly_hits = 0u;
-    vm->kill_fly_misses = 0u;
-    vm->kill_fly_cursor_x = 160;
-    vm->kill_fly_cursor_y = 104;
-    vm->kill_fly_spawn_ticks = 15u;
-    vm->kill_fly_net_ticks = 0u;
-    vm->kill_fly_touch_latched = 1u;
-    for (index = 0u; index < 4u; ++index)
-        (void)pal3_kill_fly_spawn(vm);
-}
-
-static int pal3_kill_fly_swat(
-    pal3_sce_vm_t *vm, pal3_game_t *game, int touch
-)
-{
-    u32 index;
-    u32 reward = 0u;
-    vm->kill_fly_net_ticks = 4u;
-    for (index = 0u;
-         index < PAL3_SCE_KILL_FLY_TARGET_CAPACITY;
-         ++index) {
-        pal3_sce_kill_fly_target_t *target =
-            &vm->kill_fly_targets[index];
-        s32 difference_x;
-        s32 difference_y;
-        if (target->kind != 1u && target->kind != 2u)
-            continue;
-        difference_x =
-            vm->kill_fly_cursor_x - ((s32)target->x + 16);
-        difference_y =
-            vm->kill_fly_cursor_y - ((s32)target->y + 16);
-        if (difference_x < -18 || difference_x > 18 ||
-            difference_y < -18 || difference_y > 18)
-            continue;
-        reward = target->kind == 2u ? 10u : 1u;
-        target->kind = 3u;
-        target->life_ticks = 8u;
-        ++vm->kill_fly_hits;
-        vm->kill_fly_reward = (u16)(
-            vm->kill_fly_reward + reward
-        );
-        if (pal3_game_money_add(game, (s32)reward) != 0)
-            return -1;
-        pal3_log_text(
-            touch
-                ? PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "TOUCH_SWAT"
-                : PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "PHYSICAL_SWAT"
-        );
-        pal3_log_u32(PAL3_LOG_SCE_KILL_FLY "HIT_REWARD=", reward);
-        pal3_log_u32(
-            PAL3_LOG_SCE_KILL_FLY "TOTAL_REWARD=",
-            vm->kill_fly_reward
-        );
-        return 0;
-    }
-    ++vm->kill_fly_misses;
-    {
-        pal3_party_member_state_t *jing_tian =
-            pal3_game_party_member(game, 101u);
-        if (jing_tian && jing_tian->current_hp > 1)
-            --jing_tian->current_hp;
-        pal3_log_text(
-            touch
-                ? PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "TOUCH_MISS"
-                : PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "PHYSICAL_MISS"
-        );
-        pal3_log_u32(
-            PAL3_LOG_SCE_KILL_FLY "HP=",
-            jing_tian ? (u32)jing_tian->current_hp : 0u
-        );
-    }
-    return 0;
-}
+#include "pal3_kill_fly.inc"
 
 static void pal3_subgame_set_status(
     pal3_sce_vm_t *vm, const char *status
@@ -1262,6 +1139,12 @@ static void pal3_subgame_begin(
     vm->subgame_touch_latched = 1u;
     vm->subgame_question = 0u;
     vm->subgame_correct = 0u;
+    vm->trade_confirm=vm->trade_option=0u;vm->trade_category=255u;
+    vm->trade_quantity=1u;vm->trade_investment=0u;
+    if(subgame==PAL3_SCE_SUBGAME_APPRAISE){
+        bda_memset(&vm->appraise,0,sizeof(vm->appraise));
+        vm->appraise.ticks_left=60u*30u;vm->appraise.glasses=3u;
+    }
     vm->pawnshop_mode = PAL3_SCE_PAWNSHOP_MAIN;
     vm->pawnshop_stock_count = 0u;
     vm->subgame_variable_id = variable_id;
@@ -1619,10 +1502,19 @@ u32 pal3_sce_vm_pawnshop_item_id(
 {
     if (!vm || vm->subgame != PAL3_SCE_SUBGAME_PAWNSHOP)
         return 0u;
-    if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL)
-        return pal3_pawnshop_inventory_item_id(
-            assets, game, index, 0
-        );
+    if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL) {
+        for(u32 i=0u;;++i){
+            u32 id=pal3_pawnshop_inventory_item_id(assets,game,i,0);
+            if(!id)return 0u;
+            const pal3_game_item_disk_t *item=pal3_asset_find_game_item(assets,id);
+            u32 type=item ? item->item_type:0u,cat=vm->trade_category;
+            if(cat==255u || (cat<3u && type==cat+1u) ||
+                (cat==3u && (type==4u || type==12u)) || (cat==4u && type==5u) ||
+                (cat==5u && type>=7u && type<=11u)){
+                if(!index--)return id;
+            }
+        }
+    }
     if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_BUY)
         return index < vm->pawnshop_stock_count
             ? vm->pawnshop_stock_ids[index] : 0u;
@@ -1671,10 +1563,10 @@ static u32 pal3_subgame_count(
             return 8u;
         if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SETTINGS)
             return 4u;
-        if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL)
-            return pal3_pawnshop_inventory_item_count(
-                assets, game, 0
-            );
+        if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL) {
+            u32 n=0u;while(pal3_sce_vm_pawnshop_item_id(vm,assets,game,n))++n;
+            return n;
+        }
         if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_BUY)
             return vm->pawnshop_stock_count;
         if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_EXHIBIT)
@@ -1758,6 +1650,7 @@ static void pal3_pawnshop_set_mode(
     if (!vm)
         return;
     vm->pawnshop_mode = mode;
+    vm->trade_confirm=vm->trade_option=0u;vm->trade_quantity=1u;
     vm->subgame_selection = 0u;
     vm->subgame_first = 0u;
     pal3_subgame_set_status(vm, "");
@@ -1771,6 +1664,8 @@ static int pal3_pawnshop_back(pal3_sce_vm_t *vm)
         pal3_pawnshop_set_mode(vm, PAL3_SCE_PAWNSHOP_MAIN);
         return 0;
     }
+    /* HS_Entry's procedure is the Chat action, not a generic exit hook. */
+    vm->subgame_callback_procedure_id=0u;
     return pal3_subgame_finish(vm, 0, 0);
 }
 
@@ -1895,10 +1790,13 @@ static int pal3_pawnshop_transact(
     if (item_id == 0u || price == 0u)
         return 0;
     if (vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SELL) {
-        if (pal3_game_inventory_remove(game, item_id, 1u) != 0)
+        u32 quantity=vm->trade_quantity ? vm->trade_quantity:1u;
+        if(quantity>pal3_game_inventory_count(game,item_id) ||
+            (unsigned long long)price*quantity>0x7fffffffu-game->money)return -1;
+        if (pal3_game_inventory_remove(game, item_id, quantity) != 0)
             return -1;
-        if (pal3_game_money_add(game, (s32)price) != 0) {
-            (void)pal3_game_inventory_add(game, item_id, 1u);
+        if (pal3_game_money_add(game, (s32)(price*quantity)) != 0) {
+            (void)pal3_game_inventory_add(game, item_id, quantity);
             return -1;
         }
         pal3_subgame_set_status(vm, "出售成功");
@@ -2006,11 +1904,8 @@ static int pal3_pawnshop_activate(
         return 0;
     }
     if (vm->subgame_selection == 2u) {
-        if (level < 1u) {
-            pal3_subgame_set_status(vm, "丁级后才有分红");
-            return 0;
-        }
-        return pal3_pawnshop_claim_dividend(vm, game);
+        /* Retail Chat closes the shop and resumes its authored callback. */
+        return pal3_subgame_finish(vm,0,0);
     }
     if (vm->subgame_selection == 3u) {
         if (level < 2u) {
@@ -2025,21 +1920,8 @@ static int pal3_pawnshop_activate(
             pal3_subgame_set_status(vm, "已是甲级当铺");
             return 0;
         }
-        if (game->money < 125000u) {
-            pal3_subgame_set_status(vm, "投资需要十二万五千文");
-            return 0;
-        }
-        if (pal3_game_money_add(game, -125000) != 0)
-            return -1;
-        game->pawnshop_investment += 125000u;
-        pal3_pawnshop_build_stock(
-            vm, assets, game, vm->pawnshop_story_progress
-        );
-        pal3_subgame_set_status(vm, "投资成功");
-        pal3_log_u32(
-            PAL3_LOG_SCE "PAWNSHOP_INVESTMENT=",
-            game->pawnshop_investment
-        );
+        pal3_pawnshop_set_mode(vm,PAL3_SCE_PAWNSHOP_INVEST);
+        vm->trade_investment=game->money<125000u ? game->money : 125000u;
         return 0;
     }
     if (vm->subgame_selection == 5u) {
@@ -2108,6 +1990,8 @@ static int pal3_smelt_transact(
     return 0;
 }
 
+#include "pal3_appraise.inc"
+
 static int pal3_subgame_activate(
     pal3_sce_vm_t *vm,
     const pal3_asset_bundle_t *assets,
@@ -2118,23 +2002,6 @@ static int pal3_subgame_activate(
         return -1;
     if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP)
         return pal3_pawnshop_activate(vm, assets, game, 1);
-    if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE) {
-        u32 correct = vm->subgame_correct +
-            (vm->subgame_selection ==
-                (vm->subgame_question & 1u) ? 1u : 0u);
-        ++vm->subgame_question;
-        vm->subgame_correct = (u8)correct;
-        vm->subgame_selection = 0u;
-        if (vm->subgame_question >= 5u) {
-            vm->appraise_result = correct == 5u ? 1u : 0u;
-            pal3_log_u32(
-                PAL3_LOG_SCE "APPRAISE_RESULT=",
-                vm->appraise_result
-            );
-            return pal3_subgame_finish(vm, 0, 0);
-        }
-        return 0;
-    }
     if (vm->subgame == PAL3_SCE_SUBGAME_CLOTH) {
         u32 item_id = pal3_sce_vm_cloth_item_id(
             game, vm->subgame_selection
@@ -2152,92 +2019,12 @@ static int pal3_subgame_activate(
     return -1;
 }
 
-static int pal3_subgame_handle_input(
-    pal3_sce_vm_t *vm,
-    const pal3_asset_bundle_t *assets,
-    pal3_game_t *game,
-    const pal3_input_state_t *input
-)
+#include "pal3_trade_input.inc"
+static int pal3_subgame_handle_input(pal3_sce_vm_t *v,
+    const pal3_asset_bundle_t *a,pal3_game_t *g,const pal3_input_state_t *in)
 {
-    u32 count;
-    int activate = 0;
-    int close = 0;
-    if (!vm || !game || !input)
-        return 0;
-    count = pal3_subgame_count(vm, assets, game);
-    if (!input->pointer_down)
-        vm->subgame_touch_latched = 0u;
-    if (input->pressed & PAL3_ACTION_CANCEL) {
-        if (vm->subgame == PAL3_SCE_SUBGAME_CLOTH)
-            pal3_subgame_set_status(vm, "请选择要赠送的衣服");
-        else
-            close = 1;
-    } else if (input->pressed & PAL3_ACTION_UP) {
-        pal3_subgame_move_selection(vm, assets, game, 0);
-    } else if (input->pressed & PAL3_ACTION_DOWN) {
-        pal3_subgame_move_selection(vm, assets, game, 1);
-    } else if (input->pressed & PAL3_ACTION_LEFT) {
-        if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-            vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SETTINGS)
-            return pal3_pawnshop_activate(vm, assets, game, -1);
-        pal3_subgame_move_selection(vm, assets, game, 0);
-    } else if (input->pressed & PAL3_ACTION_RIGHT) {
-        if (vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP &&
-            vm->pawnshop_mode == PAL3_SCE_PAWNSHOP_SETTINGS)
-            return pal3_pawnshop_activate(vm, assets, game, 1);
-        pal3_subgame_move_selection(vm, assets, game, 1);
-    } else if (input->pressed & PAL3_ACTION_CONFIRM) {
-        activate = 1;
-    } else if (input->pointer_down &&
-               !vm->subgame_touch_latched) {
-        vm->subgame_touch_latched = 1u;
-        if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE &&
-            input->pointer_x >= 28u &&
-            input->pointer_x < 292u &&
-            input->pointer_y >= 102u &&
-            input->pointer_y < 174u) {
-            vm->subgame_selection =
-                input->pointer_y < 138u ? 0u : 1u;
-            activate = 1;
-        } else if (
-            input->pointer_y >= PAL3_SCE_SUBGAME_ROW_TOP &&
-            input->pointer_y < PAL3_SCE_SUBGAME_ROW_TOP +
-                PAL3_SCE_SUBGAME_VISIBLE *
-                PAL3_SCE_SUBGAME_ROW_HEIGHT
-        ) {
-            u32 first = count <= PAL3_SCE_SUBGAME_VISIBLE ||
-                vm->subgame_selection < PAL3_SCE_SUBGAME_VISIBLE
-                ? 0u
-                : vm->subgame_selection + 1u >= count
-                ? count - PAL3_SCE_SUBGAME_VISIBLE
-                : (u32)vm->subgame_selection -
-                    PAL3_SCE_SUBGAME_VISIBLE + 1u;
-            u32 row = (
-                input->pointer_y - PAL3_SCE_SUBGAME_ROW_TOP
-            ) / PAL3_SCE_SUBGAME_ROW_HEIGHT;
-            if (first + row < count)
-                vm->subgame_selection = (u8)(first + row);
-        } else if (input->pointer_y >= 198u) {
-            if (input->pointer_x < 160u)
-                activate = 1;
-            else if (vm->subgame != PAL3_SCE_SUBGAME_CLOTH)
-                close = 1;
-            else
-                pal3_subgame_set_status(
-                    vm, "请选择要赠送的衣服"
-                );
-        }
-    }
-    if (close) {
-        if (vm->subgame == PAL3_SCE_SUBGAME_APPRAISE)
-            vm->appraise_result = 0u;
-        return vm->subgame == PAL3_SCE_SUBGAME_PAWNSHOP
-            ? pal3_pawnshop_back(vm)
-            : pal3_subgame_finish(vm, 0, 0);
-    }
-    return activate
-        ? pal3_subgame_activate(vm, assets, game)
-        : 0;
+    if(!v || !g || !in)return 0;
+    return v->subgame==PAL3_SCE_SUBGAME_APPRAISE ? pal3_appraise_input(v,g,in):pal3_trade_input(v,a,g,in);
 }
 
 void pal3_sce_vm_appraise_begin(pal3_sce_vm_t *vm)
@@ -2265,74 +2052,6 @@ int pal3_sce_vm_appraise_step(pal3_sce_vm_t *vm,
         return 0;
     }
     return 1;
-}
-
-static void pal3_kill_fly_move_targets(pal3_sce_vm_t *vm)
-{
-    u32 index;
-    for (index = 0u;
-         index < PAL3_SCE_KILL_FLY_TARGET_CAPACITY;
-         ++index) {
-        pal3_sce_kill_fly_target_t *target =
-            &vm->kill_fly_targets[index];
-        if (target->kind == 0u)
-            continue;
-        if (target->life_ticks != 0u)
-            --target->life_ticks;
-        if (target->life_ticks == 0u) {
-            target->kind = 0u;
-            continue;
-        }
-        if (target->kind == 3u)
-            continue;
-        target->x = (s16)(target->x + target->velocity_x);
-        target->y = (s16)(target->y + target->velocity_y);
-        if (target->x <= 0) {
-            target->x = 0;
-            if (target->velocity_x < 0)
-                target->velocity_x =
-                    (s16)-target->velocity_x;
-        } else if (target->x >= 288) {
-            target->x = 288;
-            if (target->velocity_x > 0)
-                target->velocity_x =
-                    (s16)-target->velocity_x;
-        }
-        if (target->y <= PAL3_SCE_KILL_FLY_PLAY_TOP) {
-            target->y = PAL3_SCE_KILL_FLY_PLAY_TOP;
-            if (target->velocity_y < 0)
-                target->velocity_y =
-                    (s16)-target->velocity_y;
-        } else if (
-            target->y >= PAL3_SCE_KILL_FLY_PLAY_BOTTOM - 32
-        ) {
-            target->y =
-                PAL3_SCE_KILL_FLY_PLAY_BOTTOM - 32;
-            if (target->velocity_y > 0)
-                target->velocity_y =
-                    (s16)-target->velocity_y;
-        }
-    }
-}
-
-static void pal3_kill_fly_complete(
-    pal3_sce_vm_t *vm, const pal3_game_t *game, int cancelled
-)
-{
-    pal3_log_text(
-        cancelled
-            ? PAL3_LOG_SCE "KILL_FLY=EARLY_COMPLETE"
-            : PAL3_LOG_SCE "KILL_FLY=COMPLETE"
-    );
-    pal3_log_u32(
-        PAL3_LOG_SCE_KILL_FLY "REWARD=", vm->kill_fly_reward
-    );
-    pal3_log_u32(PAL3_LOG_SCE_KILL_FLY "HITS=", vm->kill_fly_hits);
-    pal3_log_u32(
-        PAL3_LOG_SCE_KILL_FLY "MISSES=", vm->kill_fly_misses
-    );
-    pal3_log_u32(PAL3_LOG_SCE_KILL_FLY "MONEY=", game->money);
-    vm->state = PAL3_SCE_VM_RUNNING;
 }
 
 static int pal3_vm_push_frame(
@@ -2885,7 +2604,7 @@ pal3_vm_execute(
             }
             return 0;
         case 37u:
-            pal3_game_camera_default(game);
+            pal3_game_camera_preset(game, pal3_script_s32(instruction->operands[0]));
             return 0;
         case 38u:
             if (pal3_game_camera_push(game) != 0) {
@@ -3467,6 +3186,11 @@ pal3_vm_execute(
                 game,
                 value > 0 ? (u32)value : 0u
             );
+            if(game->pawnshop_investment)pal3_pawnshop_claim_dividend(vm,game);
+            else {
+                pal3_pawnshop_set_mode(vm,PAL3_SCE_PAWNSHOP_INVEST);
+                vm->trade_investment=game->money<125000u ? game->money:125000u;
+            }
             pal3_log_text(PAL3_LOG_SCE "PAWNSHOP=START");
             return 1;
         case 104u:
@@ -3493,13 +3217,10 @@ pal3_vm_execute(
                 pal3_vm_error(vm, procedure, instruction);
                 return -1;
             }
-            pal3_kill_fly_begin(vm);
+            pal3_kill_fly_begin(vm, game);
             vm->state = PAL3_SCE_VM_WAIT_KILL_FLY;
             pal3_log_text(PAL3_LOG_SCE "KILL_FLY=START");
-            pal3_log_u32(
-                PAL3_LOG_SCE_KILL_FLY "DURATION_TICKS=",
-                PAL3_SCE_KILL_FLY_DURATION_TICKS
-            );
+
             return 1;
         case 106u: {
             pal3_asset_result_t background_result;
@@ -3531,8 +3252,11 @@ pal3_vm_execute(
                 return -1;
             }
             vm->encamp_ticks = 0u;
+            vm->encamp_angle = 0u;
+            vm->encamp_speed = 0;
+            vm->encamp_stopping = 0u;
             vm->encamp_direction = (u8)value;
-            vm->encamp_phase = PAL3_ENCAMP_PHASE_SPINNING;
+            vm->encamp_phase = 0u;
             vm->encamp_pointer_step = 0u;
             vm->encamp_recovery_percent =
                 pal3_encamp_recovery_percent(0u);
@@ -4140,23 +3864,26 @@ pal3_vm_execute(
             return 1;
         case 148u:
             return 0;
-        case 149u:
-            if (pal3_sce_vm_cloth_item_count(game) == 0u) {
-                pal3_log_text(PAL3_LOG_SCE "CLOTH=NO_ITEM");
-                pal3_vm_error(vm, procedure, instruction);
-                return -1;
-            }
-            pal3_subgame_begin(
-                vm,
-                PAL3_SCE_SUBGAME_CLOTH,
-                frame->script,
-                0u,
-                (s16)pal3_script_s32(
-                    instruction->operands[0]
-                )
-            );
-            pal3_log_text(PAL3_LOG_SCE "CLOTH=START");
+        case 149u: {
+            /* Original 0x438a30: first owned ID, no selection window.
+             * 0x40cf60 receives that complete inventory entry (all copies). */
+            u32 id=pal3_sce_vm_cloth_item_id(game,0u);
+            if(!id){pal3_log_text(PAL3_LOG_SCE "CLOTH=NO_ITEM");return 0;}
+            const pal3_game_item_disk_t *cloth=pal3_asset_find_game_item(assets,id);
+            if(pal3_vm_set_variable(vm,frame,(s16)pal3_script_s32(instruction->operands[0]),(s32)(id-6308u))!=0 ||
+                pal3_game_inventory_remove(game,id,pal3_game_inventory_count(game,id))!=0)return -1;
+            const char *name=cloth ? pal3_asset_combat_string(assets,cloth->name_offset) : "衣物";
+            bda_memcpy(vm->item_notice,"失去物品：",sizeof("失去物品："));
+            u32 n=0u;while(vm->item_notice[n])++n;
+            while(*name && n+1u<sizeof(vm->item_notice))vm->item_notice[n++]=*name++;
+            vm->item_notice[n]='\0';vm->dialog_text=vm->item_notice;vm->dialog_script=0;
+            vm->dialog_kind=2u;vm->dialog_face=0;vm->dialog_page_index=0u;
+            pal3_dialog_prepare_page(vm,&assets->font,vm->dialog_text);
+            vm->state=PAL3_SCE_VM_WAIT_CONFIRM;
+            pal3_log_u32(PAL3_LOG_SCE "CLOTH_ITEM=",id);
+            if(audio)(void)pal3_audio_play_sfx(audio,"wa007",1);
             return 1;
+        }
         case 150u:
             /*
              * Q16/1301 is the sole retail use: prefetch Xue Jian's Z12
@@ -4836,24 +4563,15 @@ pal3_sce_vm_update(
         int activate = 0;
         int touch_activate = 0;
         if (vm->encamp_phase == PAL3_ENCAMP_PHASE_SPINNING) {
-            u32 slot;
             ++vm->encamp_ticks;
-            vm->encamp_pointer_step = (u8)(
-                (vm->encamp_ticks / 2u) %
-                PAL3_ENCAMP_POINTER_STEPS
-            );
-            vm->encamp_recovery_percent =
-                pal3_encamp_recovery_percent(
-                    vm->encamp_pointer_step
-                );
-            slot = vm->encamp_ticks % 4u;
-            if ((vm->encamp_ticks & 1u) == 0u &&
-                pal3_encamp_refresh_head(
-                    vm, game, slot
-                ) != 0) {
-                pal3_vm_error(vm, 0, 0);
-                return;
-            }
+            /* Retail ramps 0..5 degrees/frame, then decelerates at 2.928/s
+             * after waking. Keep the 60Hz rotation at a fixed 30Hz tick. */
+            if(vm->encamp_stopping){vm->encamp_speed-=6396;if(vm->encamp_speed<0)vm->encamp_speed=0;}
+            else {vm->encamp_speed+=6396;if(vm->encamp_speed>5*65536)vm->encamp_speed=5*65536;}
+            vm->encamp_angle=(vm->encamp_angle+(u32)vm->encamp_speed/180u)&65535u;
+            vm->encamp_pointer_step=(u8)(vm->encamp_angle>>12);
+            vm->encamp_recovery_percent=pal3_encamp_recovery_percent(vm->encamp_angle);
+            for(u32 slot=0;slot<4u;++slot)if(pal3_encamp_refresh_head(vm,game,slot)!=0){pal3_vm_error(vm,0,0);return;}
         }
         if (!input)
             return;
@@ -4867,9 +4585,14 @@ pal3_sce_vm_update(
         } else if (input->pressed & PAL3_ACTION_CONFIRM) {
             activate = 1;
         }
-        if (activate &&
-            vm->encamp_phase ==
-                PAL3_ENCAMP_PHASE_SPINNING) {
+        if(activate && vm->encamp_phase==0u){
+            vm->encamp_phase=PAL3_ENCAMP_PHASE_SPINNING;return;
+        }
+        if(activate && vm->encamp_phase==PAL3_ENCAMP_PHASE_SPINNING){
+            vm->encamp_stopping=1u;activate=0;
+        }
+        if (vm->encamp_stopping && vm->encamp_speed==0 &&
+            vm->encamp_phase == PAL3_ENCAMP_PHASE_SPINNING) {
             s32 match_role =
                 vm->encamp_heads[0] ==
                         vm->encamp_heads[1] &&
@@ -4938,100 +4661,7 @@ pal3_sce_vm_update(
             return;
     }
     if (vm->state == PAL3_SCE_VM_WAIT_KILL_FLY) {
-        int swatted = 0;
-        pal3_kill_fly_move_targets(vm);
-        if (vm->kill_fly_net_ticks != 0u)
-            --vm->kill_fly_net_ticks;
-        if (vm->kill_fly_spawn_ticks != 0u)
-            --vm->kill_fly_spawn_ticks;
-        if (vm->kill_fly_spawn_ticks == 0u) {
-            (void)pal3_kill_fly_spawn(vm);
-            vm->kill_fly_spawn_ticks = (u8)(
-                12u + pal3_vm_random_u32(vm) % 19u
-            );
-        }
-        ++vm->kill_fly_ticks;
-        if (input && (
-                input->pressed &
-                (PAL3_ACTION_CANCEL | PAL3_ACTION_MENU)
-            )) {
-            pal3_log_text(
-                input->pointer_down
-                    ? PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "TOUCH_END"
-                    : PAL3_LOG_SCE_KILL_FLY PAL3_LOG_INPUT "PHYSICAL_END"
-            );
-            pal3_kill_fly_complete(vm, game, 1);
-        } else if (
-            vm->kill_fly_ticks >=
-                PAL3_SCE_KILL_FLY_DURATION_TICKS
-        ) {
-            pal3_kill_fly_complete(vm, game, 0);
-        } else if (input) {
-            if (
-                !input->pointer_down ||
-                input->pointer_y >= 176u
-            ) {
-                if (input->held & PAL3_ACTION_LEFT)
-                    vm->kill_fly_cursor_x -= 3;
-                if (input->held & PAL3_ACTION_RIGHT)
-                    vm->kill_fly_cursor_x += 3;
-                if (input->held & PAL3_ACTION_UP)
-                    vm->kill_fly_cursor_y -= 3;
-                if (input->held & PAL3_ACTION_DOWN)
-                    vm->kill_fly_cursor_y += 3;
-            }
-            if (vm->kill_fly_cursor_x < 0)
-                vm->kill_fly_cursor_x = 0;
-            else if (vm->kill_fly_cursor_x > 319)
-                vm->kill_fly_cursor_x = 319;
-            if (
-                vm->kill_fly_cursor_y <
-                PAL3_SCE_KILL_FLY_PLAY_TOP
-            )
-                vm->kill_fly_cursor_y =
-                    PAL3_SCE_KILL_FLY_PLAY_TOP;
-            else if (
-                vm->kill_fly_cursor_y >=
-                PAL3_SCE_KILL_FLY_PLAY_BOTTOM
-            )
-                vm->kill_fly_cursor_y =
-                    PAL3_SCE_KILL_FLY_PLAY_BOTTOM - 1;
-            if (!input->pointer_down)
-                vm->kill_fly_touch_latched = 0u;
-            if (
-                input->pointer_down &&
-                !vm->kill_fly_touch_latched &&
-                input->pointer_y < 176u &&
-                !(input->held & (
-                    PAL3_ACTION_CONFIRM |
-                    PAL3_ACTION_CANCEL |
-                    PAL3_ACTION_MENU
-                ))
-            ) {
-                vm->kill_fly_touch_latched = 1u;
-                vm->kill_fly_cursor_x =
-                    (s16)input->pointer_x;
-                vm->kill_fly_cursor_y =
-                    (s16)input->pointer_y;
-                if (pal3_kill_fly_swat(
-                        vm, game, 1
-                    ) != 0) {
-                    pal3_vm_error(vm, 0, 0);
-                    return;
-                }
-                swatted = 1;
-            } else if (input->pointer_down) {
-                vm->kill_fly_touch_latched = 1u;
-            }
-            if (!swatted &&
-                (input->pressed & PAL3_ACTION_CONFIRM) &&
-                pal3_kill_fly_swat(
-                    vm, game, input->pointer_down != 0u
-                ) != 0) {
-                pal3_vm_error(vm, 0, 0);
-                return;
-            }
-        }
+        pal3_kill_fly_input(vm, game, input);
         if (vm->state == PAL3_SCE_VM_WAIT_KILL_FLY)
             return;
     }

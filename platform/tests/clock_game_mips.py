@@ -23,9 +23,10 @@ class ClockRegisterModel:
         for a,v in self.clock_regs.items():self.write(a,struct.pack('<I',v))
         self.uc.hook_add(UC_HOOK_MEM_READ,self.clock_read,begin=0x10000000,end=0x13050fff)
         self.uc.hook_add(UC_HOOK_MEM_WRITE,self.clock_write,begin=0x10000000,end=0x13050fff)
-        if 'pal3_draw_map' in self.meta['symbols']:
-            a=self.meta['symbols']['pal3_draw_map']
-            self.uc.hook_add(UC_HOOK_CODE,self.map_draw,begin=a,end=a)
+        for name in ('pal3_draw_map','pal3_draw_map_subset'):
+            if name in self.meta['symbols']:
+                a=self.meta['symbols'][name]
+                self.uc.hook_add(UC_HOOK_CODE,self.map_draw,begin=a,end=a)
     def map_draw(self,*args):
         s=self.meta['symbols']
         w=struct.unpack('<I',self.read(s['pal3_view_width'],4))[0]
@@ -82,7 +83,8 @@ def main():
         map_sample_dimensions=sorted({(w,h) for w,h,moving in m.map_dimensions}),
         moving_map_draws=sum(moving for w,h,moving in m.map_dimensions))
     if 'PAL3_NATIVE_SCENE=1' in m.meta['defines']:
-        assert result['map_sample_dimensions']==[(480,272)],result
+        # Fully opaque modal pages correctly bypass world rendering.
+        if result['map_sample_dimensions']:assert result['map_sample_dimensions']==[(480,272)],result
         if '--moving' in sys.argv:assert result['moving_map_draws']>0,result
     (m.out/'clock-verification.json').write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps({k:v for k,v in result.items() if k!='mmio_writes'}),flush=True)

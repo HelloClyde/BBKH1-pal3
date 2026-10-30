@@ -29,6 +29,7 @@ typedef struct pal3_title_cloud {
 
 enum { FRONT_HOME, FRONT_GALLERY, FRONT_CREDITS, FRONT_MINIGAMES,
        FRONT_MOVIE, FRONT_APPRAISE, FRONT_SKI, FRONT_LOAD };
+enum { FRONT_CREDITS_HEADER_HEIGHT=56 };
 static u8 front_load_slot;
 u8 pal3_frontend_load_slot(void){return front_load_slot;}
 enum { ART_LANDSCAPE, ART_FRAME, ART_LOGO, ART_TAIJI, ART_BUTTONS,
@@ -325,7 +326,12 @@ static void front_draw_page(pal3_frontend_t *front, const pal3_asset_bundle_t *a
         pal3_ui_text_draw(&front->renderer,number,330,223,0xffffu,0u);
     } else if (front->page==FRONT_CREDITS) {
         bda_memset(front->renderer.pixels,0,PAL3_LOGICAL_WIDTH*PAL3_LOGICAL_HEIGHT*2u);
-        front_image(front,ART_CREDITS,124,-front->credits_scroll);
+        s32 y=-front->credits_scroll;
+        pal3_ui_text_draw(&front->renderer,"H1 移植",
+            ((s32)PAL3_LOGICAL_WIDTH-pal3_ui_text_width("H1 移植",0u))/2,y,0xffffu,0u);
+        pal3_ui_text_draw(&front->renderer,"HelloClyde",
+            ((s32)PAL3_LOGICAL_WIDTH-pal3_ui_text_width("HelloClyde",0u))/2,y+24,0xffffu,0u);
+        front_image(front,ART_CREDITS,124,y+FRONT_CREDITS_HEADER_HEIGHT);
     } else if (front->page==FRONT_MINIGAMES) {
         front_image(front,ART_MINIGAMES,0,0);
         for (index=0u;index<2u;++index) {
@@ -548,7 +554,7 @@ int pal3_frontend_run(pal3_platform_t *platform,
             if (actions&PAL3_ACTION_UP) front.credits_scroll-=24;
             if (actions&PAL3_ACTION_DOWN) front.credits_scroll+=24;
             if (front.credits_scroll < -20) front.credits_scroll=-20;
-            if (front.credits_scroll>496) front.credits_scroll=-20;
+            if (front.credits_scroll>496+FRONT_CREDITS_HEADER_HEIGHT) front.credits_scroll=-20;
         } else if (front.page==FRONT_MINIGAMES) {
             if (actions&(PAL3_ACTION_LEFT|PAL3_ACTION_RIGHT|PAL3_ACTION_UP|PAL3_ACTION_DOWN))
                 front.mini_selected^=1u;

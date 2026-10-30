@@ -18,6 +18,55 @@ static bda_gui_raw_event_t events[64];
 static unsigned event_head,event_tail;
 extern void h1pal3_compat_shutdown(void);
 static void *gui(unsigned offset) { return h1_runtime_entry(h1_runtime_table(H1_RUNTIME_GUI_TABLE_SLOT),offset); }
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+#if defined(PAL3_DMA_PRESENT) && PAL3_DMA_PRESENT
+#error LCD565 and DMA presentation require separate ownership
+#endif
+#include "pal3_lcd565.inc"
+static unsigned lcd565_requested,lcd565_unavailable;
+/* magic/version/native565 frames/dirty rows/bytes copied to LCD */
+volatile u32 h1pal3_lcd565_present_stats[5]={0x50334642u,1u};
+int h1pal3_video_native32(void) {
+    lcd565_requested=0;
+    if(h1_lcd565_stats[1]) {
+        int ok=h1_lcd565_close();previous_valid=0;
+        if(!ok)h1pal3_stats.error=14;
+    }
+    return h1_lcd565_stats[1]==0u;
+}
+void h1pal3_lcd565_request(int enabled) {
+    if(enabled)lcd565_requested=1u;else (void)h1pal3_video_native32();
+}
+static int lcd565_present(const u16 *pixels,unsigned *changed) {
+    if(!lcd565_requested || lcd565_unavailable || !h1_lcd565_enabled || closing)return 0;
+    u32 source=(u32)pixels&0x1fffffffu,destination=(u32)lcd&0x1fffffffu;
+    if(source>0x4000000u-480u*272u*2u ||
+       (source<destination+480u*272u*4u && destination<source+480u*272u*2u))return -1;
+    if(!h1_lcd565_owns((const void *)lcd)) {
+        if(!h1_lcd565_stage((u32 *)lcd)) {
+            lcd565_unavailable=1u;
+            return h1_lcd565_stats[1]? -1:0;
+        }
+        previous_valid=0;
+    }
+    for(unsigned y=0;y<272u;++y) {
+        const u16 *source=pixels+y*480u;u16 *old=previous+y*480u;
+        unsigned dirty=!previous_valid;
+        if(!dirty)for(unsigned x=0;x<480u;++x)if(old[x]!=source[x]){dirty=1u;break;}
+        if(dirty) {
+            bda_memcpy((u16 *)lcd+y*480u,source,960u);
+            bda_memcpy(old,source,960u);++*changed;
+        }
+    }
+    if(!h1_lcd565_commit()) {
+        lcd565_unavailable=1u;previous_valid=0;
+        return h1_lcd565_stats[1]? -1:0;
+    }
+    ++h1pal3_lcd565_present_stats[2];h1pal3_lcd565_present_stats[3]+=*changed;
+    h1pal3_lcd565_present_stats[4]+=*changed*960u;
+    return 1;
+}
+#endif
 #if defined(PAL3_DMA_PRESENT) && PAL3_DMA_PRESENT && defined(PAL3_FUSED_PRESENT) && PAL3_FUSED_PRESENT
 #define PAL3_DMA_PRESENT_ACTIVE 1
 #include "pal3_dma_present.inc"
@@ -112,6 +161,9 @@ void bda_gui_touch_position(u16 *x,u16 *y) { if(touch_active)sample_touch();if(x
 void h1pal3_set_view(unsigned width,unsigned height) {
     unsigned i;
     if(!width || !height || width>480 || height>272)return;
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return;
+#endif
     logical_width=width;logical_height=height;
     if(width*272>height*480) { view_width=480;view_height=height*480/width; }
     else { view_height=272;view_width=width*272/height; }
@@ -131,6 +183,9 @@ int h1pal3_video_open(void) {
     h1pal3_set_view(logical_width,logical_height);return 1;
 }
 void h1pal3_video_close(void) {
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return;
+#endif
 #ifdef PAL3_DMA_PRESENT_ACTIVE
     if(!dma_present_close())return;
 #endif
@@ -141,8 +196,21 @@ void h1pal3_video_close(void) {
 int h1pal3_present_rgb565(const u16 *pixels,unsigned width,unsigned height,unsigned pitch) {
     unsigned y,x,changed=0,last_source=~0u,last_changed=0;
     if(!lcd || !pixels || !width || !height || pitch<width || width>480 || height>272)return -1;
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if((width!=480u || height!=272u || pitch!=480u) && !h1pal3_video_native32())return -1;
+#endif
     if(logical_width!=width || logical_height!=height)h1pal3_set_view(width,height);
     if(width==480 && height==272 && pitch==480 && view_width==480 && view_height==272) {
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+        int native565=lcd565_present(pixels,&changed);
+        if(native565) {
+            if(native565<0){h1pal3_stats.error=14;return -1;}
+            previous_valid=1;++h1pal3_stats.frames;
+            if(!changed)++h1pal3_stats.presents_skipped;
+            return 0;
+        }
+        if(!h1pal3_video_native32())return -1;
+#endif
 #ifdef PAL3_DMA_PRESENT_ACTIVE
         int dma_result=dma_present_native(pixels,&changed);
         if(dma_result){
@@ -194,6 +262,9 @@ int h1pal3_present_rgb565(const u16 *pixels,unsigned width,unsigned height,unsig
 }
 void h1pal3_platform_shutdown(void) {
     bda_audio_stop();
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return;
+#endif
 #if PAL3_CPU_MHZ > 336
     (void)h1pal3_clock_stop();
 #endif

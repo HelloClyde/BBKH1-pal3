@@ -25,6 +25,7 @@ KEYS = {
     23: {37, 9},
     30: {25}, 31: {16}, 32: {23}, 40: {24}, 41: {17}, 50: {36},
     110: {24}, 111: {17}, 112: {24}, 118: {35},
+    200: {16, 35, 2}, 201: {35, 2}, 202: {35}, 203: {35}, 204: {35},
 }
 TOUCH = {
     100: (58, 140), 101: (286, 192), 102: (224, 210),
@@ -32,6 +33,7 @@ TOUCH = {
     105: (0, 0), 106: (479, 271), 107: (479, 0), 108: (0, 271),
     115: (145, 81), 116: (58, 100), 117: (421, 100), 118: (479, 271),
     110: (58, 140), 111: (160, 120), 114: (160, 120),
+    202: (58, 140), 203: (400, 210), 204: (390, 210),
 }
 
 
@@ -59,6 +61,9 @@ class KeyboardMachine(Machine):
             self.events += [(10, value) for value in sorted(self.target_keys - wanted)]
             self.events += [(9, value) for value in sorted(wanted - self.target_keys)]
             self.target_keys = set(wanted)
+            if step == 204:
+                self.events.append((8, 0))  # A lift and fresh tap between two polls.
+                self.touch_down = False
             if step in TOUCH:
                 x, y = TOUCH[step]
                 # Integer native position giving the requested logical pixel.
@@ -141,7 +146,10 @@ def main():
                    'all four native 480x272 corners retain exact touch coordinates',
                    'scaled UI first pixel maps to its menu coordinate; side margins do not trigger menu hits',
                    'native game menu preserves rightmost touch coordinates while arrows navigate',
-                   'M/W/Enter/touch release guard blocks a held input across modal entry'],
+                   'M/W/Enter/touch release guard blocks a held input across modal entry',
+                   'modal return blocks the closing Z until release, while camera and WASD work next poll',
+                   'closing touch cannot leak into the world; next lifted/repressed tap works immediately',
+                   'automatic caption expiry does not suppress a fresh confirmation'],
         'cleanup_handles': len(machine.handles), 'cleanup_allocations': len(machine.allocations),
         'seconds': round(time.monotonic() - started, 2),
     }

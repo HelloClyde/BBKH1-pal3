@@ -611,6 +611,8 @@ static const pal3_ui_item_t *item_view(u32 id)
     while(lo<hi){u32 mid=(lo+hi)/2u;if(ui_items[mid].id<id)lo=mid+1u;else hi=mid;}
     return lo<sizeof(ui_items)/sizeof(ui_items[0]) && ui_items[lo].id==id ? &ui_items[lo]:0;
 }
+const char *pal3_game_ui_item_description(u32 id)
+{const pal3_ui_item_t *item=item_view(id);return item ? item->description:"";}
 static const char *skill_description(u32 id)
 {
     u32 i;for(i=0u;i<sizeof(ui_skills)/sizeof(ui_skills[0]);++i)

@@ -626,6 +626,10 @@ def build_world_map(
     map_directory: str | None = None,
     map_name: str | None = None,
     animated_object_ids=(),
+    include_base=True,
+    visible_cvd_types=None,
+    base_object_directory="object",
+    strict_textures=False,
 ):
     """Build base world geometry plus visible SCN POL/CVD objects."""
     texture_names = []
@@ -1021,9 +1025,10 @@ def build_world_map(
         raise ValueError(
             f"invalid PAL3 map path: {map_directory!r}/{map_name!r}"
         )
-    pol_data = scene.read(f"{map_directory}/{map_name}.pol")
-    digest.update(pol_data)
-    append_meshes(read_pol(pol_data))
+    if include_base:
+        pol_data = scene.read(f"{map_directory}/{map_name}.pol")
+        digest.update(pol_data)
+        append_meshes(read_pol(pol_data))
 
     for node in scene_nodes:
         object_id = int(node.index)
@@ -1045,7 +1050,7 @@ def build_world_map(
                 )
             archive = base_data
             archive_label = "basedata"
-            directory = "object"
+            directory = base_object_directory
         node_pol_data = archive.read(
             f"{directory}/{normalized_name}"
         )
@@ -1056,11 +1061,12 @@ def build_world_map(
             object_id=object_id,
             archive=archive,
             archive_label=archive_label,
-            directory=directory,
+            directory=(directory+"/"+normalized_name.rsplit("/",1)[0]
+                       if "/" in normalized_name else directory),
         )
         static_pol_instances += 1
 
-    invisible_cvd_types = {17, 25, 37, 43}
+    invisible_cvd_types = {17, 25, 37, 43} - set(visible_cvd_types or ())
     for node in scene_nodes:
         object_id = int(node.index)
         normalized_name = node.name.replace("\\", "/").lstrip("/")
@@ -1084,7 +1090,7 @@ def build_world_map(
                 )
             archive = base_data
             archive_label = "basedata"
-            directory = "object"
+            directory = base_object_directory
         cvd_data = archive.read(f"{directory}/{normalized_name}")
         digest.update(cvd_data)
         append_cvd_models(
@@ -1092,7 +1098,8 @@ def build_world_map(
             node,
             archive,
             archive_label,
-            directory,
+            (directory+"/"+normalized_name.rsplit("/",1)[0]
+             if "/" in normalized_name else directory),
             object_id,
         )
         static_cvd_instances += 1
@@ -1110,6 +1117,8 @@ def build_world_map(
             except FileNotFoundError:
                 continue
         if texture_data is None:
+            if strict_textures:
+                raise FileNotFoundError("Missing model texture: "+", ".join(candidates))
             textures.extend(missing_texture(MAP_TEXTURE_SIZE))
             continue
         try:
@@ -1121,6 +1130,8 @@ def build_world_map(
                 )
             )
         except OSError:
+            if strict_textures:
+                raise
             textures.extend(missing_texture(MAP_TEXTURE_SIZE))
     return (
         triangles,

@@ -34,6 +34,9 @@ int pal3_platform_present(pal3_platform_t *p,const u16 *pixels,pal3_rotation_t r
 u32 pal3_platform_time_ms(void) { return h1pal3_milliseconds(); }
 void pal3_platform_shutdown(pal3_platform_t *p) {
     if (!p) return;
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return;
+#endif
 #if PAL3_CPU_MHZ > 336
     (void)h1pal3_clock_stop();
 #endif

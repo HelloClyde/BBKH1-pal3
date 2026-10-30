@@ -17,6 +17,10 @@ int h1pal3_is_closing(void);
 uint32_t h1pal3_keyboard_actions(void);
 int h1pal3_video_open(void);
 void h1pal3_video_close(void);
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+void h1pal3_lcd565_request(int enabled);
+int h1pal3_video_native32(void);
+#endif
 int h1pal3_present_rgb565(const uint16_t *pixels, unsigned width, unsigned height, unsigned pitch);
 void h1pal3_set_view(unsigned width, unsigned height);
 void h1pal3_log(const char *message);

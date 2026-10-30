@@ -35,6 +35,7 @@ typedef struct pal3_renderer {
     u16 *map_pixels,*map_depth;
     u32 map_capacity;
     void *map_geometry;
+    void *retail_data;
 } pal3_renderer_t;
 
 int pal3_renderer_init(
@@ -74,6 +75,9 @@ void pal3_renderer_front_movie(pal3_renderer_t *renderer, const pal3_movie_t *mo
 int pal3_renderer_front_model(pal3_renderer_t *renderer,
     const pal3_image_asset_t *model,s32 center_x,s32 center_y,u32 span,
     u32 yaw_q16,u32 frame_q8,int book);
+int pal3_renderer_front_model_tilt(pal3_renderer_t *renderer,
+    const pal3_image_asset_t *model,s32 center_x,s32 center_y,u32 span,
+    u32 yaw_q16,s32 pitch_q16,u32 frame_q8,int book);
 void pal3_renderer_front_subgame(pal3_renderer_t *renderer,
     const pal3_asset_bundle_t *assets, const pal3_game_t *game,
     const pal3_sce_vm_t *vm);

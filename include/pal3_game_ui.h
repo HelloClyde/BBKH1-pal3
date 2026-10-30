@@ -13,4 +13,5 @@ int pal3_game_ui_has_backdrop(void);
 void pal3_game_ui_invalidate_backdrop(void);
 int pal3_game_ui_save_preview(u8 slot,const pal3_game_t *game);
 u32 pal3_game_ui_book_phase(void);
+const char *pal3_game_ui_item_description(u32 id);
 #endif

@@ -92,7 +92,12 @@ int bda_fs_write_raw(int f, const void *p, bda_size_t n) {
 }
 int bda_fs_seek_raw(int f, s32 off, int mode) { return h1_fseek((h1_file *)f,off,mode); }
 int bda_fs_tell_raw(int f) { return h1_ftell((h1_file *)f); }
-int bda_msgbox(const char *title, const char *message) { return h1_message_box(0,message,title,0); }
+int bda_msgbox(const char *title, const char *message) {
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return -1;
+#endif
+    return h1_message_box(0,message,title,0);
+}
 bda_handle_t bda_gui_register_frame_desc(bda_frame_desc_t *descriptor) {
     if (!descriptor || frame_valid || !h1pal3_video_open()) return 0;
     frame=*descriptor; frame_valid=1; frame_detached=0; return &frame;
@@ -106,6 +111,9 @@ int bda_gui_frame_activate(bda_handle_t f, u32 mode) {
 int bda_gui_frame_stop(bda_handle_t f) { return f==&frame && frame_valid; }
 int bda_gui_frame_release(bda_handle_t f) {
     if (f!=&frame || !frame_valid) return 0;
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return 0;
+#endif
     if (!frame_detached && frame.wndproc) frame.wndproc(f,BDA_MSG_DRAW_CONTEXT_DETACH,0,0);
     frame_detached=1; return 1;
 }

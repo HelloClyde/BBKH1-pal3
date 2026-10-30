@@ -37,13 +37,17 @@ typedef struct pal3_input_state {
     u8 quiet_polls;
     u8 cancel_tracking;
     u8 touch_coordinate_wait_polls;
-    u8 reserved;
+    u8 modal_touch_blocked;
     u32 cancel_start_tick;
     u32 release_accept_tick;
+    u32 modal_blocked_actions;
 } pal3_input_state_t;
 
 void pal3_input_init(pal3_input_state_t *input);
 void pal3_input_require_release(pal3_input_state_t *input);
+/* Consume a modal's closing press until its own release, without pausing
+ * independent movement, camera keys or a subsequent fresh touch. */
+void pal3_input_consume_modal(pal3_input_state_t *input);
 void pal3_input_poll(
     pal3_input_state_t *input,
     pal3_rotation_t rotation

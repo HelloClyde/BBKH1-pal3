@@ -374,6 +374,7 @@ class ScnNode:
     aabb_max: tuple[float, float, float]
     sfx_name: str
     persistent_slot: int = 0
+    effect_model_type: int = 0
 
 
 @dataclass(frozen=True)
@@ -1048,7 +1049,8 @@ def read_scn(data: bytes) -> ScnFile:
         aabb_max = record.unpack("3f")
         record.read(4)
         sfx_name = record.fixed_string(8)
-        record.read(3 * 4 + 208)
+        effect_model_type = record.u32()
+        record.read(2 * 4 + 208)
         if record.position != SCN_NODE_SIZE:
             raise ValueError("SCN node record size mismatch")
         nodes.append(
@@ -1078,6 +1080,7 @@ def read_scn(data: bytes) -> ScnFile:
                 aabb_min=aabb_min,
                 aabb_max=aabb_max,
                 sfx_name=sfx_name,
+                effect_model_type=effect_model_type,
             )
         )
 

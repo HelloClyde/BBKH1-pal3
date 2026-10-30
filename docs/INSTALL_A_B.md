@@ -1,5 +1,9 @@
 # H1 A / B 盘安装
 
+本地生成的完整安装包采用 `A/`、`B/` 两个目录：将 `A` 内的内容复制到 H1 A 盘根目录，将 `B` 内的内容复制到 H1 B 盘根目录，不要把这两个目录本身额外套在盘内。完整包包含正式 BDA、251 个资源文件及 LOD，资源占用 713,806,960 字节（约 680.7 MiB）；包内附逐文件 SHA256 和安装清单。若将资源整套放在 A 盘，沿用下方资源盘优先级规则，并确认空间足够。生成工具为 `tools/package_full_install.py`。
+
+当前源码的表现更新需要 `PAL3VIS.PAK`、`PAL3UI.PAK` 和 `audio/sfx/wa007.p3w`；UI 包补充当铺、冶炼、剧情表情及分段特效数据，新增音效用于送衣提示。先退出游戏，将它们放在选定资源盘的 `应用\数据\游戏\PAL3\` 下对应位置，再更新配套 `manifest.p3m` 与完整 BDA。主 PAK、LOD、已有音频和影片无需重传。含 LOD 共约 680.7 MiB；这些补充文件尚不在下文 v0.1.0-alpha.3 的附件内。来源、校验与验证范围见 [原版表现对齐说明](RETAIL_PRESENTATION.md)。
+
 从 [v0.1.0-alpha.3 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.3) 下载 `program.zip` 或 `H1PAL3.bda`，核对 `PROGRAM-SHA256SUMS.txt`。首次安装还需从 [v0.1.0-alpha.2](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2) 下载 `resources.zip` 和可选的 `actor-lod.zip`，核对该页 `RUNTIME-SHA256SUMS.txt`（压缩包文件名均含版本前缀）。已有完整 v0.1.0-alpha.2 资源时仅替换 BDA，无需重新传输资源包。源代码 ZIP 不包含运行资源。
 
 | 文件 | 解压位置 | 结果 |

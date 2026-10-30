@@ -6,23 +6,26 @@ typedef struct effect_point { s32 x,y,q,uq,vq; } effect_point_t;
 
 static s32 divide(long long value, s32 denominator)
 { return (s32)(value / denominator); }
+#if defined(PAL3_EFFECT_EXACT_DIV) && PAL3_EFFECT_EXACT_DIV
+#include "pal3_effect_exact_div.inc"
+#endif
 
-static effect_vertex_t camera_vertex(const pal3_game_t *game,
+static effect_vertex_t camera_vertex(const pal3_effect_camera_t *camera,
                                     s32 x,s32 y,s32 z,s32 u,s32 v)
 {
     effect_vertex_t p;
-    x -= game->camera_eye_x_q16 / 4096;
-    y -= game->camera_eye_y_q16 / 4096;
-    z -= game->camera_eye_z_q16 / 4096;
-    p.x=divide((long long)x*game->camera_right_x_q15+
-               (long long)y*game->camera_right_y_q15+
-               (long long)z*game->camera_right_z_q15,32768);
-    p.y=divide((long long)x*game->camera_up_x_q15+
-               (long long)y*game->camera_up_y_q15+
-               (long long)z*game->camera_up_z_q15,32768);
-    p.z=divide((long long)x*game->camera_forward_x_q15+
-               (long long)y*game->camera_forward_y_q15+
-               (long long)z*game->camera_forward_z_q15,32768);
+    x -= camera->eye_q4[0];
+    y -= camera->eye_q4[1];
+    z -= camera->eye_q4[2];
+    p.x=divide((long long)x*camera->basis_q15[0]+
+               (long long)y*camera->basis_q15[1]+
+               (long long)z*camera->basis_q15[2],32768);
+    p.y=divide((long long)x*camera->basis_q15[3]+
+               (long long)y*camera->basis_q15[4]+
+               (long long)z*camera->basis_q15[5],32768);
+    p.z=divide((long long)x*camera->basis_q15[6]+
+               (long long)y*camera->basis_q15[7]+
+               (long long)z*camera->basis_q15[8],32768);
     p.u=u; p.v=v;
     return p;
 }
@@ -121,14 +124,12 @@ static s32 edge(effect_point_t a,effect_point_t b,s32 x,s32 y)
 /* Plane gradients preserve perspective UVs. Pixel loop is integer-only. */
 static void __attribute__((optimize("O3"))) triangle(
     pal3_renderer_t *renderer,effect_point_t a,effect_point_t b,effect_point_t c,
-    const pal3_performance_texture_t *texture,u32 color,u32 flags)
+    const pal3_performance_texture_t *texture,const u16 *pixels,const u8 *alphas,u32 color,u32 flags)
 {
     s32 area=edge(a,b,c.x,c.y),minx,maxx,miny,maxy,x,y;
     s32 dxq,dyq,dxu,dyu,dxv,dyv,qrow,urow,vrow;
     s32 e0row,e1row,e2row,dx0,dx1,dx2,dy0,dy1,dy2;
     int top0,top1,top2;
-    const u16 *pixels=pal3_performance_pixels()+texture->first_pixel;
-    const u8 *alphas=pal3_performance_alpha()+texture->first_alpha;
     if(!area)return;
     if(area<0) {effect_point_t swap=b;b=c;c=swap;area=-area;}
     minx=a.x<b.x?a.x:b.x; if(c.x<minx)minx=c.x;
@@ -154,18 +155,44 @@ static void __attribute__((optimize("O3"))) triangle(
     top0=(c.y<b.y)||(c.y==b.y&&c.x>b.x);
     top1=(a.y<c.y)||(a.y==c.y&&a.x>c.x);
     top2=(b.y<a.y)||(b.y==a.y&&b.x>a.x);
+#if defined(PAL3_EFFECT_EXACT_DIV) && PAL3_EFFECT_EXACT_DIV
+    s32 wrap_u=effect_wrap_shift(texture->width),wrap_v=effect_wrap_shift(texture->height);
+    ++pal3_effect_fast_stats[2];
+    if(wrap_u>=0 && wrap_v>=0)++pal3_effect_fast_stats[3];
+#endif
     for(y=miny;y<=maxy;++y) {
         s32 e0=e0row,e1=e1row,e2=e2row,q=qrow,uq=urow,vq=vrow;
         for(x=minx;x<=maxx;++x) {
             if((e0>0||(e0==0&&top0))&&(e1>0||(e1==0&&top1))&&
                (e2>0||(e2==0&&top2))&&q>0) {
                 u32 at=(u32)y*PAL3_LOGICAL_WIDTH+(u32)x;
+#if defined(PAL3_EFFECT_EXACT_DIV) && PAL3_EFFECT_EXACT_DIV
+                u32 reciprocal=0xffffffffu/(u32)q;
+                u32 depth=effect_depth_q((u32)q,reciprocal);
+#else
                 u32 depth=(268435456u/(u32)q)/16u;
+#endif
                 if((flags&PAL3_PERFORMANCE_IGNORE_Z)||depth<=renderer->depth[at]) {
+#if defined(PAL3_EFFECT_EXACT_DIV) && PAL3_EFFECT_EXACT_DIV
+                    s32 u,v;
+                    if((u32)uq+134217728u<=268435455u && (u32)vq+134217728u<=268435455u){
+                        u=effect_quotient_s32((s32)((u32)uq<<4),(u32)q,reciprocal);
+                        v=effect_quotient_s32((s32)((u32)vq<<4),(u32)q,reciprocal);
+                    }else{u=divide((long long)uq*16,q);v=divide((long long)vq*16,q);}
+                    s32 tx,ty;
+                    if(wrap_u>=0 && wrap_v>=0){
+                        tx=(s32)(((u32)u>>(u32)wrap_u)&(texture->width-1u));
+                        ty=(s32)(((u32)v>>(u32)wrap_v)&(texture->height-1u));
+                    }else{
+                        tx=((u*(s32)texture->width)>>12)%(s32)texture->width;
+                        ty=((v*(s32)texture->height)>>12)%(s32)texture->height;
+                    }
+#else
                     s32 u=divide((long long)uq*16,q),v=divide((long long)vq*16,q);
                     /* The authored atlases use the original WRAP sampler. */
                     s32 tx=((u*(s32)texture->width)>>12)%(s32)texture->width;
                     s32 ty=((v*(s32)texture->height)>>12)%(s32)texture->height;
+#endif
                     u32 source;
                     if(tx<0)tx+=(s32)texture->width;
                     if(ty<0)ty+=(s32)texture->height;
@@ -181,12 +208,53 @@ static void __attribute__((optimize("O3"))) triangle(
     }
 }
 
+void pal3_renderer_effect_quad(pal3_renderer_t *renderer,
+    const pal3_effect_camera_t *camera,const pal3_performance_quad_t *q,
+    const pal3_performance_texture_t *t,const u16 *pixels,const u8 *alpha)
+{
+    effect_vertex_t input[4],clipped[12],scratch[12],center;
+    effect_point_t points[12];
+    u32 k,n,half;
+    s32 cx=0,cy=0,cz=0;
+    if(!t || !pixels || !alpha)return;
+    if(q->flags&PAL3_PERFORMANCE_BILLBOARD) {
+        for(k=0;k<4;++k) {cx+=q->xyz_q4[k*3];cy+=q->xyz_q4[k*3+1];cz+=q->xyz_q4[k*3+2];}
+        cx/=4;cy/=4;cz/=4; center=camera_vertex(camera,cx,cy,cz,0,0);
+    }
+    for(k=0;k<4;++k) {
+        s32 u=q->uv_q12[(k==1||k==2)?2:0],v=q->uv_q12[k>=2?3:1];
+        if(q->flags&PAL3_PERFORMANCE_BILLBOARD) {
+            input[k]=center; input[k].x+=q->xyz_q4[k*3]-cx;
+            input[k].y+=q->xyz_q4[k*3+1]-cy;
+            input[k].u=u;input[k].v=v;
+        } else input[k]=camera_vertex(camera,q->xyz_q4[k*3],q->xyz_q4[k*3+1],q->xyz_q4[k*3+2],u,v);
+    }
+    for(half=0;half<2;++half) {
+        effect_vertex_t face[3];
+        /* Original gbDrawQuads uses the 1--3 diagonal; particle primitive
+         * D3DPT_TRIANGLEFAN uses 0--2. Preserve it for curved grid cells. */
+        if(q->flags&PAL3_PERFORMANCE_ONE_ONE) {
+            face[0]=input[0];face[1]=input[half+1];face[2]=input[half+2];
+        } else {
+            face[0]=input[half?3:0];face[1]=input[1];face[2]=input[half?2:3];
+        }
+        n=near_clip(face,3,clipped);
+        for(k=0;k<4;++k) {
+            u32 j;
+            n=screen_clip(clipped,n,scratch,k,camera->focal,camera->center_y);
+            for(j=0;j<n;++j)clipped[j]=scratch[j];
+        }
+        for(k=0;k<n;++k)points[k]=project(clipped[k],camera->focal,camera->center_y);
+        for(k=1;k+1<n;++k)triangle(renderer,points[0],points[k],points[k+1],t,pixels+t->first_pixel,alpha+t->first_alpha,q->color_argb,q->flags);
+    }
+}
+
 int pal3_performance_draw(pal3_renderer_t *renderer,const pal3_asset_bundle_t *assets,
                          const pal3_game_t *game)
 {
     const pal3_performance_quad_t *quads;
     u32 count,i;
-    s32 focal;
+    s32 focal;pal3_effect_camera_t camera;
     if(!renderer||!assets||!assets->scene.info||!game||!game->combat.active||
        !game->combat.event_effect_ticks||game->combat.event_kind!=PAL3_COMBAT_EVENT_ALLY_COMBO||
        pal3_performance_current()!=game->combat.event_id)return 0;
@@ -194,44 +262,23 @@ int pal3_performance_draw(pal3_renderer_t *renderer,const pal3_asset_bundle_t *a
        pal3_performance_frame(game->combat.event_effect_age,&quads,&count)<0)return -1;
     focal=assets->scene.info->focal_length;
     if(focal<=400)focal=751*PAL3_LOGICAL_HEIGHT/240;
-    for(i=0;i<count;++i) {
-        const pal3_performance_quad_t *q=quads+i;
-        const pal3_performance_texture_t *t=pal3_performance_texture(q->texture);
-        effect_vertex_t input[4],clipped[12],scratch[12],center;
-        effect_point_t points[12];
-        u32 k,n,half;
-        s32 cx=0,cy=0,cz=0;
+    camera.focal=focal;camera.center_y=assets->scene.info->screen_center_y;
+    camera.eye_q4[0]=game->camera_eye_x_q16/4096;
+    camera.eye_q4[1]=game->camera_eye_y_q16/4096;
+    camera.eye_q4[2]=game->camera_eye_z_q16/4096;
+    camera.basis_q15[0]=game->camera_right_x_q15;
+    camera.basis_q15[1]=game->camera_right_y_q15;
+    camera.basis_q15[2]=game->camera_right_z_q15;
+    camera.basis_q15[3]=game->camera_up_x_q15;
+    camera.basis_q15[4]=game->camera_up_y_q15;
+    camera.basis_q15[5]=game->camera_up_z_q15;
+    camera.basis_q15[6]=game->camera_forward_x_q15;
+    camera.basis_q15[7]=game->camera_forward_y_q15;
+    camera.basis_q15[8]=game->camera_forward_z_q15;
+    for(i=0;i<count;++i){
+        const pal3_performance_texture_t *t=pal3_performance_texture(quads[i].texture);
         if(!t)return -1;
-        if(q->flags&PAL3_PERFORMANCE_BILLBOARD) {
-            for(k=0;k<4;++k) {cx+=q->xyz_q4[k*3];cy+=q->xyz_q4[k*3+1];cz+=q->xyz_q4[k*3+2];}
-            cx/=4;cy/=4;cz/=4; center=camera_vertex(game,cx,cy,cz,0,0);
-        }
-        for(k=0;k<4;++k) {
-            s32 u=q->uv_q12[(k==1||k==2)?2:0],v=q->uv_q12[k>=2?3:1];
-            if(q->flags&PAL3_PERFORMANCE_BILLBOARD) {
-                input[k]=center; input[k].x+=q->xyz_q4[k*3]-cx;
-                input[k].y+=q->xyz_q4[k*3+1]-cy;
-                input[k].u=u;input[k].v=v;
-            } else input[k]=camera_vertex(game,q->xyz_q4[k*3],q->xyz_q4[k*3+1],q->xyz_q4[k*3+2],u,v);
-        }
-        for(half=0;half<2;++half) {
-            effect_vertex_t face[3];
-            /* Original gbDrawQuads uses the 1--3 diagonal; particle primitive
-             * D3DPT_TRIANGLEFAN uses 0--2. Preserve it for curved grid cells. */
-            if(q->flags&PAL3_PERFORMANCE_ONE_ONE) {
-                face[0]=input[0];face[1]=input[half+1];face[2]=input[half+2];
-            } else {
-                face[0]=input[half?3:0];face[1]=input[1];face[2]=input[half?2:3];
-            }
-            n=near_clip(face,3,clipped);
-            for(k=0;k<4;++k) {
-                u32 j;
-                n=screen_clip(clipped,n,scratch,k,focal,assets->scene.info->screen_center_y);
-                for(j=0;j<n;++j)clipped[j]=scratch[j];
-            }
-            for(k=0;k<n;++k)points[k]=project(clipped[k],focal,assets->scene.info->screen_center_y);
-            for(k=1;k+1<n;++k)triangle(renderer,points[0],points[k],points[k+1],t,q->color_argb,q->flags);
-        }
+        pal3_renderer_effect_quad(renderer,&camera,quads+i,t,pal3_performance_pixels(),pal3_performance_alpha());
     }
     return 1;
 }

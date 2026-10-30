@@ -30,9 +30,16 @@ def main():
     parser.add_argument('--define', action='append', default=[])
     parser.add_argument('--source', type=Path, action='append', help='explicit engine source; repeat instead of automatic discovery')
     parser.add_argument('--no-dist', action='store_true')
+    parser.add_argument('--tune', choices=('default','mips32','4kc','24kc'),
+                        help='Compiler scheduling target; emitted ISA stays MIPS32 Release-1')
     args = parser.parse_args()
+    profile = json.loads((ROOT/'build-profile.json').read_text())
     if not args.define:
-        args.define = json.loads((ROOT/'build-profile.json').read_text())['defines']
+        args.define = profile['defines']
+    if args.tune is None:
+        args.tune = profile.get('tune','default')
+    if args.tune not in ('default','mips32','4kc','24kc'):
+        parser.error('Unsupported compiler scheduling target in build profile')
     if args.ci_fixtures:
         from ci_ui_fixtures import prepare
         args.private_ui=prepare(ROOT/'build/ci-ui')
@@ -60,6 +67,8 @@ def main():
              '-ffunction-sections', '-fdata-sections', '-fno-strict-aliasing',
              '-DH1PAL3_NATIVE=1', f'-ffile-prefix-map={ROOT}=h1-pal3']
     flags += [f'-D{define}' for define in args.define]
+    if args.tune != 'default':
+        flags += ['-mtune='+args.tune]
     flags += [item for path in includes for item in ('-I', str(path))]
     build.mkdir(parents=True, exist_ok=True)
     header_files = sorted({p.resolve() for d in includes for pattern in ('*.h', '*.inc')
@@ -100,6 +109,10 @@ def main():
     from h1_bda.resources import PAYLOAD_OFFSET, RESOURCE_OFFSET, RESOURCE_SIZES, build_icon_resources, build_diagnostic_resources
     from h1_bda.validate import validate_bda
     payload = raw.read_bytes()
+    from validate_mxu_isa import validate as validate_mxu_isa
+    mxu_isa = validate_mxu_isa(payload)
+    if not mxu_isa['ok']:
+        raise RuntimeError('JZ4740 MXU Release-1 validation failed: '+json.dumps(mxu_isa['rejected'][:4]))
     padding = (-(PAYLOAD_OFFSET + len(payload))) & 3
     fields = HeaderFields(category=0x47, file_size_minus_4=PAYLOAD_OFFSET + len(payload) + padding - 4,
                           payload_offset=PAYLOAD_OFFSET, resource_offset=RESOURCE_OFFSET, resource_sizes=RESOURCE_SIZES)
@@ -120,10 +133,12 @@ def main():
         except ValueError:return p.name
     meta = {'title': '仙剑3', 'platform': 'H1/Y100 V1.41', 'sha256': hashlib.sha256(data).hexdigest(),
             'size': len(data), 'hardware_verified': False, 'defines': args.define, 'symbols': symbols,
+            'compiler_tune': args.tune,
             'asset_mode': 'synthetic-compile-only' if args.ci_fixtures else 'private-retail-ui',
             'sdk_commit': json.loads((ROOT/'sdk.lock.json').read_text())['commit'],
             'sources': {public_path(p): input_hashes[str(p.resolve())] for p in source_inputs},
             'headers': {public_path(p): input_hashes[str(p)] for p in header_files}}
+    meta['mxu_isa'] = mxu_isa
     bda.with_suffix('.build.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     if not args.no_dist:
         dist = ROOT / 'dist'

@@ -5,6 +5,9 @@
 #include "pal3_movie.h"
 #ifdef H1PAL3_NATIVE
 #include "pal3_h264.h"
+#if defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+#include "h1_platform.h"
+#endif
 #endif
 
 static u16 *g_movie_framebuffer;
@@ -267,6 +270,9 @@ void pal3_movie_close(pal3_movie_t *movie)
 
 int pal3_movie_open(pal3_movie_t *movie, const char *name)
 {
+#if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
+    if(!h1pal3_video_native32())return -1;
+#endif
     pal3_movie_header_t header;
     char path[PAL3_MOVIE_PATH_CAPACITY];
     char normalized[PAL3_MOVIE_NAME_CAPACITY];

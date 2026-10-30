@@ -161,6 +161,20 @@ void pal3_input_require_release(pal3_input_state_t *input)
         bda_gui_tick_count_25ms() + PAL3_RELEASE_GUARD_TICKS;
 }
 
+void pal3_input_consume_modal(pal3_input_state_t *input)
+{
+    const u32 actions = PAL3_ACTION_CONFIRM | PAL3_ACTION_CANCEL;
+    if (!input)
+        return;
+    input->modal_blocked_actions |=
+        (input->edge_held | input->held) & actions;
+    input->modal_touch_blocked |= input->raw_touch_down != 0u;
+    input->held &= ~actions;
+    input->pressed &= ~actions;
+    input->released &= ~actions;
+    input->pointer_down = 0u;
+}
+
 static u32 pal3_physical_actions(
     u8 raw_keys,
     pal3_rotation_t rotation
@@ -288,6 +302,7 @@ void pal3_input_poll(
     u32 previous;
     u32 event_count;
     u32 held;
+    u32 physical_held;
     u8 packet_keys = 0u;
     u8 previous_touch_down;
     u8 event_touch_down;
@@ -433,6 +448,10 @@ void pal3_input_poll(
         &input->pointer_y
     );
     input->pointer_down = input->raw_touch_down;
+    if (!input->raw_touch_down || saw_touch_up)
+        input->modal_touch_blocked = 0u;
+    if (input->modal_touch_blocked)
+        input->pointer_down = 0u;
     if (!input->raw_touch_down) {
         input->touch_coordinate_wait_polls = 0u;
     } else {
@@ -470,6 +489,9 @@ void pal3_input_poll(
     if (touch_coordinate_ready)
         held |= pal3_touch_actions(input);
     held = pal3_sanitize_action_direction_pairs(held);
+    physical_held = held;
+    input->modal_blocked_actions &= held;
+    held &= ~input->modal_blocked_actions;
     if (!input->accepting) {
         u32 now_tick = bda_gui_tick_count_25ms();
         if ((s32)(now_tick - input->release_accept_tick) >= 0 &&
@@ -492,6 +514,6 @@ void pal3_input_poll(
     }
     input->held = held;
     input->pressed = held & ~previous;
-    input->released = previous & ~held;
-    input->edge_held = held;
+    input->released = previous & ~physical_held;
+    input->edge_held = physical_held;
 }

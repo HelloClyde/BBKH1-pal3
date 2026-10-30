@@ -42,7 +42,7 @@ class OriginalVisualSampler:
         c.put_u32(self.manager, self.frame)
         c.put_u32(self.frame + 0xD8, self.matrix)
         for index in range(4): c.put_u32(self.manager + 8 + index * 4, index + 1)
-        c.intercept(c.u32(0x56A580), lambda cpu: cpu.return_from_hook(1, 4))
+        c.intercept(c.u32(0x56A580), self._render_allocate)
         c.intercept(c.u32(0x56A584), self._capture_quad)
         c.intercept(c.u32(0x56A404), self._capture_strip)
         self.captured = []
@@ -59,6 +59,9 @@ class OriginalVisualSampler:
         c.write(0x1895561, b'\x01')
         if archive is not None:
             self._resource_adapters()
+
+    def _render_allocate(self,c):
+        c.return_from_hook(1,4)
 
     def _string(self, pointer):
         data = self.cpu.read(pointer, 1024)

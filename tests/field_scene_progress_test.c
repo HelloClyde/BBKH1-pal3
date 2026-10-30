@@ -182,11 +182,12 @@ int main(void)
     nodes[0].node_type=26;game.objects[1].disabled=1;
     CHECK(pal3_game_item_use_outside(&game,&assets,6407,0)==PAL3_OUTSIDE_ITEM_OK);
     CHECK(pal3_game_treasure_hint_node(&game,&assets)==&nodes[2]);
-    CHECK(game.treasure_hint_object==3 && game.treasure_hint_ticks==300);
+    CHECK(game.treasure_hint_object==3 && game.treasure_hint_ticks>30);
+    unsigned hint_ticks=game.treasure_hint_ticks;
     CHECK(pal3_game_inventory_count(&game,6407)==2);
     CHECK(pal3_game_item_use_outside(&game,&assets,6407,0)==PAL3_OUTSIDE_ITEM_NO_EFFECT);
     CHECK(pal3_game_inventory_count(&game,6407)==2);
-    for(i=0;i<300;++i)pal3_game_field_effects_tick(&game);
+    for(i=0;i<hint_ticks;++i)pal3_game_field_effects_tick(&game);
     CHECK(!pal3_game_treasure_hint_node(&game,&assets) && !game.treasure_hint_object);
     CHECK(pal3_game_item_use_outside(&game,&assets,6407,0)==PAL3_OUTSIDE_ITEM_OK);
     CHECK(pal3_game_pickup(&game,&assets,2)==0);

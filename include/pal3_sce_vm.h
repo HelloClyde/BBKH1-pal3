@@ -22,10 +22,7 @@
 #define PAL3_SCE_SHOP_VISIBLE 5u
 #define PAL3_SCE_SHOP_ROW_TOP 68u
 #define PAL3_SCE_SHOP_ROW_HEIGHT 24u
-#define PAL3_SCE_KILL_FLY_TARGET_CAPACITY 6u
-#define PAL3_SCE_KILL_FLY_DURATION_TICKS 900u
-#define PAL3_SCE_KILL_FLY_PLAY_TOP 30
-#define PAL3_SCE_KILL_FLY_PLAY_BOTTOM 174
+#define PAL3_SCE_KILL_FLY_TARGET_CAPACITY 3u
 #define PAL3_SCE_SUBGAME_VISIBLE 5u
 #define PAL3_SCE_SUBGAME_ROW_TOP 48u
 #define PAL3_SCE_SUBGAME_ROW_HEIGHT 28u
@@ -50,7 +47,8 @@ typedef enum pal3_sce_pawnshop_mode {
     PAL3_SCE_PAWNSHOP_SELL = 1,
     PAL3_SCE_PAWNSHOP_BUY = 2,
     PAL3_SCE_PAWNSHOP_EXHIBIT = 3,
-    PAL3_SCE_PAWNSHOP_SETTINGS = 4
+    PAL3_SCE_PAWNSHOP_SETTINGS = 4,
+    PAL3_SCE_PAWNSHOP_INVEST = 5
 } pal3_sce_pawnshop_mode_t;
 
 typedef enum pal3_sce_vm_state {
@@ -89,11 +87,23 @@ typedef enum pal3_sce_movie_degrade_reason {
 typedef struct pal3_sce_kill_fly_target {
     s16 x;
     s16 y;
-    s16 velocity_x;
-    s16 velocity_y;
-    u8 life_ticks;
     u8 kind;
+    s32 world_x_q8,world_y_q8,goal_x_q8,goal_y_q8;
+    s16 speed_q8;
+    u16 reward;
+    u8 retarget,edge_count,fall_fraction;
 } pal3_sce_kill_fly_target_t;
+
+/* Transient retail appraisal UI; never written into user saves. */
+typedef struct pal3_appraise_state {
+    u32 ticks_left;
+    u32 yaw;
+    s32 pitch;
+    s16 drag_x,drag_y;
+    u8 phase,zoom,glass_armed,glasses;
+    u8 done_mask,correct_mask,genuine_sides,feedback;
+    u8 dragging,selected_side,reserved[2];
+} pal3_appraise_state_t;
 
 typedef struct pal3_sce_frame {
     const pal3_script_asset_t *script;
@@ -141,6 +151,9 @@ typedef struct pal3_sce_vm {
     u32 sailing_callback_procedure_id;
     u32 sailing_base_depth;
     u32 encamp_ticks;
+    u32 encamp_angle;
+    s32 encamp_speed;
+    u8 encamp_stopping;
     u32 shop_status_ticks;
     u32 caption_ticks;
     u32 kill_fly_ticks;
@@ -181,12 +194,13 @@ typedef struct pal3_sce_vm {
     u8 encamp_heads[4];
     u8 encamp_match_role;
     u8 encamp_touch_latched;
+    u32 kill_fly_hp_cost;
+    u8 kill_fly_count;
     u16 kill_fly_reward;
     u16 kill_fly_hits;
     u16 kill_fly_misses;
     s16 kill_fly_cursor_x;
     s16 kill_fly_cursor_y;
-    u8 kill_fly_spawn_ticks;
     u8 kill_fly_net_ticks;
     u8 kill_fly_touch_latched;
     u8 kill_fly_reserved;
@@ -211,7 +225,11 @@ typedef struct pal3_sce_vm {
     u8 subgame_correct;
     u8 appraise_result;
     u8 subgame_reserved;
+    pal3_appraise_state_t appraise;
     u8 pawnshop_mode;
+    u8 trade_confirm,trade_option,trade_category;
+    u16 trade_quantity;
+    u32 trade_investment;
     u8 pawnshop_stock_count;
     s16 subgame_variable_id;
     u16 subgame_padding;
@@ -231,6 +249,7 @@ typedef struct pal3_sce_vm {
     char rest_accept_text[32];
     char shop_status[32];
     char subgame_status[32];
+    char item_notice[96];
     char caption_name[PAL3_PORTRAIT_NAME_CAPACITY];
     pal3_movie_t movie;
 } pal3_sce_vm_t;
@@ -240,6 +259,7 @@ void pal3_sce_vm_init(
 );
 void pal3_sce_vm_shutdown(pal3_sce_vm_t *vm);
 /* Standalone menu trial: no story frame or save state is executed. */
+u32 pal3_sce_vm_appraise_score(const pal3_sce_vm_t *vm);
 void pal3_sce_vm_appraise_begin(pal3_sce_vm_t *vm);
 int pal3_sce_vm_appraise_step(pal3_sce_vm_t *vm,
     const pal3_asset_bundle_t *assets, pal3_game_t *game,

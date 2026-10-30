@@ -64,7 +64,7 @@ typedef struct pal3_resource_bundle_cache {
 } pal3_resource_bundle_cache_t;
 
 #if PAL3_ACTOR_LOD
-static pal3_resource_bundle_cache_t g_resource_bundle_cache[4];
+static pal3_resource_bundle_cache_t g_resource_bundle_cache[8];
 static u8 g_actor_lod_sidecar_missing;
 static void (*g_actor_lod_pump)(void *);
 static void *g_actor_lod_pump_context;
@@ -79,8 +79,26 @@ static int pal3_resource_is_lod(const char *path)
     return (path[i]=='1' || path[i]=='2') && path[i+1u]=='\\';
 }
 #else
-static pal3_resource_bundle_cache_t g_resource_bundle_cache[2];
+static pal3_resource_bundle_cache_t g_resource_bundle_cache[8];
 #endif
+/* Presentation data has its own indexed sidecar; it never shadows the
+ * established main or LOD bundles and follows the selected resource drive. */
+static int pal3_resource_is_retail(const char *path)
+{
+    static const char prefix[]="A:\\PAL3\\retail\\";
+    u32 i;
+    if(!path)return 0;
+    for(i=0u;prefix[i];++i)if(path[i]!=prefix[i])return 0;
+    return 1;
+}
+static int pal3_resource_is_retail_ui(const char *path)
+{
+    static const char prefix[]="A:\\PAL3\\retail\\ui\\";
+    u32 i;
+    if(!path)return 0;
+    for(i=0u;prefix[i];++i)if(path[i]!=prefix[i])return 0;
+    return 1;
+}
 #ifdef H1PAL3_NATIVE
 static char g_resource_drive;
 #endif
@@ -104,6 +122,10 @@ static void pal3_resource_bundle_cache_close_all(void)
 {
     pal3_resource_bundle_cache_close(&g_resource_bundle_cache[0]);
     pal3_resource_bundle_cache_close(&g_resource_bundle_cache[1]);
+    pal3_resource_bundle_cache_close(&g_resource_bundle_cache[4]);
+    pal3_resource_bundle_cache_close(&g_resource_bundle_cache[5]);
+    pal3_resource_bundle_cache_close(&g_resource_bundle_cache[6]);
+    pal3_resource_bundle_cache_close(&g_resource_bundle_cache[7]);
 #if PAL3_ACTOR_LOD
     pal3_resource_bundle_cache_close(&g_resource_bundle_cache[2]);
     pal3_resource_bundle_cache_close(&g_resource_bundle_cache[3]);
@@ -404,8 +426,15 @@ static int pal3_resource_bundle_open(
     int is_lod=pal3_resource_is_lod(path);
     if(is_lod)cache=&g_resource_bundle_cache[(drive=='B'?0u:1u)+2u];
 #endif
+    int is_retail=pal3_resource_is_retail(path);
+    if(is_retail)cache=&g_resource_bundle_cache[(drive=='B'?0u:1u)+4u];
+    int is_retail_ui=pal3_resource_is_retail_ui(path);
+    if(is_retail_ui)cache=&g_resource_bundle_cache[(drive=='B'?0u:1u)+6u];
     if (!cache->open) {
         int end;
+        if(is_retail_ui)file=pal3_resource_open_on_drive("A:\\PAL3\\PAL3UI.PAK",drive);
+        else if(is_retail)file=pal3_resource_open_on_drive("A:\\PAL3\\PAL3VIS.PAK",drive);
+        else
 #if PAL3_ACTOR_LOD
         if(is_lod) {
             u8 drive_bit=drive=='B'?1u:2u;
@@ -579,6 +608,10 @@ static int pal3_resource_pack_open(
         if(pal3_resource_is_lod(path))
             cache=&g_resource_bundle_cache[(drives[drive_index]=='B'?0u:1u)+2u];
 #endif
+        if(pal3_resource_is_retail(path))
+            cache=&g_resource_bundle_cache[(drives[drive_index]=='B'?0u:1u)+4u];
+        if(pal3_resource_is_retail_ui(path))
+            cache=&g_resource_bundle_cache[(drives[drive_index]=='B'?0u:1u)+6u];
         int file;
         if (!cache->open)
             continue;

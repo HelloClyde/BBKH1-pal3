@@ -15,12 +15,12 @@ from unicorn.x86_const import UC_X86_REG_ECX,UC_X86_REG_EIP
 
 
 class OriginalGroupSchedule:
-    def __init__(self,runtime,dll,database):
+    def __init__(self,runtime,dll,database,*,visual_factory=None):
         from pal3_effect_bake import OriginalVisualSampler
         from pal3_formats import CpkArchive,LzoDecoder
         from pal3_convert import locate_lzo
         archive=CpkArchive(dll.parent/'basedata/basedata.cpk',LzoDecoder(locate_lzo(None)))
-        self.visual=OriginalVisualSampler(runtime,dll,database,archive)
+        self.visual=(visual_factory or OriginalVisualSampler)(runtime,dll,database,archive)
         self.cpu=self.visual.cpu
         self.database=read_retail_database(database)
         self.database_bytes=database
@@ -127,9 +127,9 @@ class OriginalGroupSchedule:
         c.put_u32(self.frame+0x6c,c.stack_arg(0))
         c.return_from_hook(0,4)
 
-    def run_clock(self,combo,duration,after_frame=None):
+    def run_clock(self,combo,duration,after_frame=None,*,root_group=None):
         c=self.cpu
-        c.call(0x4ce340,self.manager,[COMBO_ROOTS[combo],0.,0.,0.,1])
+        c.call(0x4ce340,self.manager,[COMBO_ROOTS[combo] if root_group is None else root_group,0.,0.,0.,1])
         rows=[]
         for tick in range(30*120):
             self.tick=tick
@@ -162,3 +162,26 @@ class OriginalGroupSchedule:
             self.tick=row['tick'];self.seconds=row['game_seconds']
             self.cpu.call(0x4cdb70,self.manager,[float(self.seconds)])
         return self.records
+
+    def run_scene_clock(self,group,duration,after_frame):
+        """Execute SceneCombatEffect itself, including group275's 9.5s rearm.
+
+        Its update starts a new group after completion (4b7340), except275
+        which deliberately overlaps successive groups. No host loop policy
+        substitutes for the original field object's state machine.
+        """
+        c=self.cpu;c.put_u32(0xbfda78,self.manager)
+        # Original 4d58a0 initializes the generated group-handle counter to1.
+        # Handle0 is invalid for 4ce580; starting at0 duplicates the first FX.
+        c.put_u32(0x1895980,1)
+        obj=c.alloc(0x74);c.call(0x4b72e0,obj);c.call(0x4b73d0,obj,[group])
+        c.call(0x4b73f0,obj,[0.,0.,0.]);rows=[]
+        for tick in range(round(duration*30)):
+            self.tick=tick
+            if tick:c.call(0x513060,self.frame,struct.unpack('<2I',struct.pack('<d',1/30)))
+            self.seconds=c.f32(self.frame+0x50);self.visual.sounds=[]
+            c.call(0x4b7340,obj,[1/30]);c.call(0x4cdb70,self.manager,[float(self.seconds)])
+            row=dict(tick=tick,game_seconds=self.seconds)
+            rows.append(row)
+            if after_frame(self,row):break
+        return rows,self.records

@@ -291,4 +291,165 @@ pal3_mxu_reconstruct:
  nop
  end_mxu 4
 .size pal3_mxu_reconstruct,.-pal3_mxu_reconstruct
+
+#if defined(PAL3_MXU_RASTER) && PAL3_MXU_RASTER
+/* Four exact depth lanes. The existing 80-byte state frame also has room
+ * for six callee-saved GPRs because this bounded leaf uses XR1..XR13 only. */
+.macro raster_advance a,d
+ /* Release-1 D32ACC: both destinations add XR12 + XR0. */
+ .word (0x70000019 | (\d<<18) | (12<<10) | (\a<<6))
+.endm
+.macro raster_depthmask dest,newdepth,offset
+ lw $t6,\offset($a1)
+ or \dest,$t6,$t7
+ and $t0,\newdepth,$t2
+ subu \dest,\dest,$t0
+ subu \dest,\dest,$t5
+ or \dest,\dest,$t6
+ nor $t0,\newdepth,$zero
+ and \dest,\dest,$t0
+ and \dest,\dest,$t7
+.endm
+.macro raster_sample offset,ushift,umask,vmask
+ srl $t0,$s0,21
+ andi $t0,$t0,7
+ srl $t1,$s0,18
+ andi $t1,$t1,\umask
+ or $t0,$t0,$t1
+ srl $t1,$s1,18
+ andi $t1,$t1,56
+ or $t0,$t0,$t1
+ srl $t1,$s1,\ushift
+ andi $t1,$t1,\vmask
+ or $t0,$t0,$t1
+ sll $t0,$t0,1
+ addu $t0,$t0,$a2
+ lhu $t0,0($t0)
+ sh $t0,\offset($a0)
+.endm
+.macro raster_step_uv
+ addu $s0,$s0,$s2
+ addu $s1,$s1,$s3
+.endm
+.macro raster_leaf name,ushift,umask,vmask
+.global \name
+.type \name,@function
+\name:
+ begin_mxu 13
+ sw $s0,52($sp)
+ sw $s1,56($sp)
+ sw $s2,60($sp)
+ sw $s3,64($sp)
+ sw $s4,68($sp)
+ sw $s5,72($sp)
+ lw $t0,108($sp)
+ lw $s0,100($sp)
+ lw $s1,104($sp)
+ lw $s2,4($t0)
+ lw $s3,8($t0)
+ lw $t1,0($t0)
+ lw $v0,96($sp)
+ sll $s4,$s2,2
+ sll $s5,$s3,2
+ xi 1,2
+ addu $v0,$v0,$t1
+ xi 2,2
+ addu $v0,$v0,$t1
+ xi 3,2
+ addu $v0,$v0,$t1
+ xi 4,2
+ sll $t1,$t1,2
+ xi 12,9
+ lui $t7,0x8000
+ ori $t7,$t7,0x8000
+ lui $t2,0x7fff
+ ori $t2,$t2,0x7fff
+ lui $t5,1
+ ori $t5,$t5,1
+.Lraster_group\@:
+ shuf 5,2,1,0,3
+ shuf 6,4,3,0,3
+ /* Keep one independent instruction between packed producers and reads. */
+ lw $t6,0($a1)
+ xm 5,11
+ xm 6,12
+ raster_depthmask $v0,$t3,0
+ raster_depthmask $v1,$t4,4
+ or $t0,$v0,$v1
+ beqz $t0,.Lraster_hidden\@
+ nop
+ and $t0,$v0,$v1
+ bne $t0,$t7,.Lraster_mixed\@
+ nop
+ raster_sample 0,\ushift,\umask,\vmask
+ raster_step_uv
+ raster_sample 2,\ushift,\umask,\vmask
+ raster_step_uv
+ raster_sample 4,\ushift,\umask,\vmask
+ raster_step_uv
+ raster_sample 6,\ushift,\umask,\vmask
+ raster_step_uv
+ xs 5,5,0
+ xs 6,5,4
+ b .Lraster_advance\@
+ nop
+.Lraster_mixed\@:
+ andi $t0,$v0,0x8000
+ beqz $t0,.Lraster_skip0\@
+ nop
+ raster_sample 0,\ushift,\umask,\vmask
+ sh $t3,0($a1)
+.Lraster_skip0\@:
+ raster_step_uv
+ srl $v0,$v0,16
+ andi $t0,$v0,0x8000
+ beqz $t0,.Lraster_skip1\@
+ nop
+ raster_sample 2,\ushift,\umask,\vmask
+ srl $t0,$t3,16
+ sh $t0,2($a1)
+.Lraster_skip1\@:
+ raster_step_uv
+ andi $t0,$v1,0x8000
+ beqz $t0,.Lraster_skip2\@
+ nop
+ raster_sample 4,\ushift,\umask,\vmask
+ sh $t4,4($a1)
+.Lraster_skip2\@:
+ raster_step_uv
+ srl $v1,$v1,16
+ andi $t0,$v1,0x8000
+ beqz $t0,.Lraster_skip3\@
+ nop
+ raster_sample 6,\ushift,\umask,\vmask
+ srl $t0,$t4,16
+ sh $t0,6($a1)
+.Lraster_skip3\@:
+ raster_step_uv
+ b .Lraster_advance\@
+ nop
+.Lraster_hidden\@:
+ addu $s0,$s0,$s4
+ addu $s1,$s1,$s5
+.Lraster_advance\@:
+ raster_advance 1,2
+ raster_advance 3,4
+ addiu $a0,$a0,8
+ addiu $a1,$a1,8
+ addiu $a3,$a3,-4
+ bnez $a3,.Lraster_group\@
+ nop
+ lw $s0,52($sp)
+ lw $s1,56($sp)
+ lw $s2,60($sp)
+ lw $s3,64($sp)
+ lw $s4,68($sp)
+ lw $s5,72($sp)
+ end_mxu 13
+.size \name,.-\name
+.endm
+raster_leaf pal3_mxu_tile_span64,15,448,3584
+raster_leaf pal3_mxu_tile_span128,14,960,15360
+#endif
+
 .word 0x50334d59

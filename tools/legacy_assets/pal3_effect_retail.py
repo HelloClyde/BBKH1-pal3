@@ -102,7 +102,7 @@ class RetailTrack:
     tasks: tuple[EffectTask, ...]
 
 
-def combo_tracks(database: FlexEffectDatabase, combo_id: int) -> tuple[RetailTrack, ...]:
+def combo_tracks(database: FlexEffectDatabase, combo_id: int, *, root_group=None) -> tuple[RetailTrack, ...]:
     """Expand CEffCallback dependencies, keeping each group's original origin.
 
     Original callback Update 0x4C2F30 uses four child slots [0,8,5,14].
@@ -139,5 +139,5 @@ def combo_tracks(database: FlexEffectDatabase, combo_id: int) -> tuple[RetailTra
                                 raise ValueError(f"invalid callback group {target}")
                             child_origin = tuple(origin[i] + task.values[j] for i, j in enumerate(xyz))
                             visit(int(target), time_offset + task.start_time, child_origin, (*stack, group_id))
-    visit(COMBO_ROOTS[combo_id], 0.0, (0.0, 0.0, 0.0), ())
+    visit(COMBO_ROOTS[combo_id] if root_group is None else root_group, 0.0, (0.0, 0.0, 0.0), ())
     return tuple(tracks)

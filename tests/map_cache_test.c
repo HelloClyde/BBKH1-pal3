@@ -39,6 +39,13 @@ void bda_free(void *pointer)
 }
 void *bda_memset(void *p,int value,bda_size_t size){return memset(p,value,size);}
 void *bda_memcpy(void *p,const void *q,bda_size_t size){return memcpy(p,q,size);}
+/* This fixture owns map buffers only; any future retail image ownership must
+ * be exercised by its dedicated real-pack tests instead of silently leaked. */
+void pal3_asset_unload_image(pal3_image_asset_t *image)
+{
+    CHECK(!image->pack.data && !image->info);
+    memset(image,0,sizeof(*image));
+}
 static unsigned owners_before_allocation(const void *pointer)
 {
     uintptr_t value=(uintptr_t)pointer;
@@ -103,6 +110,16 @@ int main(void)
     /* At the mip allocation only the index, owner and transformed-point
      * storage should still exist. Hash/key temporaries may not overlap it. */
     CHECK(owners_before_allocation(g->mip_textures)==3 && peak_bytes==live_bytes);
+#if defined(PAL3_MAP_REPLAY) && PAL3_MAP_REPLAY
+    pal3_map_replay_key_t key={0};pal3_render_metrics_t metrics={0};
+    pal3_map_replay_commit(&renderer,&key,&metrics);
+    CHECK(g->replay_valid==1u && pal3_map_replay_matches(&renderer,&key,&metrics));
+    g->replay_valid=2u; /* Direct draw recorded the key, not an immutable image. */
+    CHECK(pal3_map_replay_same_key(&renderer,&key));
+    CHECK(!pal3_map_replay_matches(&renderer,&key,&metrics) && !g->replay_valid);
+    pal3_map_replay_commit(&renderer,&key,&metrics);key.camera.eye[0]=1;
+    CHECK(!pal3_map_replay_same_key(&renderer,&key));
+#endif
     released();
 
     fixture(0);g=pal3_index_map(&renderer,&scene);CHECK(g);
@@ -122,7 +139,11 @@ int main(void)
     for(unsigned fail=1;fail<=allocations;++fail){
         fixture(fail);g=pal3_index_map(&renderer,&scene);
         CHECK(pal3_memory_failed_allocations()==1 && !pal3_memory_invalid_frees());
-        if(g){CHECK(!g->mip_textures && g->points && g->point_count==6);}
+        if(g){
+            CHECK(g->point_count==6 && pal3_map_points_ready(g));
+            if(g->points)CHECK(!g->mip_textures); /* Optional mip allocation failed. */
+            else CHECK(g->point_page_count==1u && g->mip_textures); /* Paged recovery succeeded. */
+        }
         else {CHECK(renderer.map_geometry && !((pal3_map_geometry_t *)renderer.map_geometry)->points);}
         before=attempts;
         CHECK(pal3_index_map(&renderer,&scene)==g && attempts==before);

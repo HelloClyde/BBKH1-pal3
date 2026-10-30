@@ -7,7 +7,8 @@
 #define PAL3_LEGACY_FOCAL_LENGTH_MAX 400
 /* Framing and rasterization must use the same projection, including old packs. */
 static __inline__ s32 pal3_scene_focal_length(const pal3_scene_info_t *info)
-{ return info->focal_length <= PAL3_LEGACY_FOCAL_LENGTH_MAX
+{ return info->logical_width==PAL3_LOGICAL_WIDTH && info->logical_height==PAL3_LOGICAL_HEIGHT && info->focal_length>0
+    ? info->focal_length : info->focal_length <= PAL3_LEGACY_FOCAL_LENGTH_MAX
     ? PAL3_RETAIL_FOCAL_LENGTH : info->focal_length; }
 static __inline__ s32 pal3_camera_focal_length(
     const pal3_scene_info_t *info, const pal3_game_t *game)

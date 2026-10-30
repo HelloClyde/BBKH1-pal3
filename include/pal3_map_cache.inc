@@ -65,6 +65,7 @@ typedef struct pal3_map_geometry {
     u8 mip_valid[256];
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
     u16 *tiled_textures;
+    /* Slot+1 for copied texels; opacity-only builds use 1 as a checked flag. */
     u16 tiled_slots[256];
 #endif
     s32 clip_focal,clip_center_x,clip_center_y;
@@ -80,6 +81,10 @@ typedef struct pal3_map_geometry {
     pal3_sector_bvh_t *sector_bvh;
     u32 sector_bvh_attempted;
 #endif
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    u16 *transposed_pages[256];
+    u32 transposed_count;
+#endif
 } pal3_map_geometry_t;
 #if defined(PAL3_SECTOR_BVH) && PAL3_SECTOR_BVH
 #include "pal3_sector_bvh.inc"
@@ -93,6 +98,7 @@ pal3_map_point_at(pal3_map_geometry_t *g,u32 id)
         [id&(PAL3_MAP_POINT_PAGE_SIZE-1u)];
 }
 
+#if defined(PAL3_INDEXED_MAP) && PAL3_INDEXED_MAP
 static int pal3_map_points_ready(const pal3_map_geometry_t *g)
 {
     return g->points || (g->point_count && g->point_page_count &&
@@ -100,6 +106,7 @@ static int pal3_map_points_ready(const pal3_map_geometry_t *g)
         g->point_page_count==((g->point_count+PAL3_MAP_POINT_PAGE_SIZE-1u)>>
             PAL3_MAP_POINT_PAGE_SHIFT));
 }
+#endif
 
 static void pal3_free_map_points(pal3_map_geometry_t *g)
 {
@@ -110,6 +117,7 @@ static void pal3_free_map_points(pal3_map_geometry_t *g)
     g->point_page_count=0u;
 }
 
+#if defined(PAL3_INDEXED_MAP) && PAL3_INDEXED_MAP
 static int pal3_alloc_map_points(pal3_map_geometry_t *g,
     const pal3_map_key_t *keys,u32 count)
 {
@@ -136,6 +144,7 @@ static int pal3_alloc_map_points(pal3_map_geometry_t *g,
     }
     return 1;
 }
+#endif
 
 #if defined(PAL3_MAP_REPLAY) && PAL3_MAP_REPLAY
 static void pal3_map_replay_invalidate(pal3_renderer_t *r)
@@ -173,16 +182,23 @@ static int pal3_map_replay_build_key(pal3_map_replay_key_t *key,
     }
     return 1;
 }
-static int pal3_map_replay_matches(pal3_renderer_t *r,const pal3_map_replay_key_t *key,
-    pal3_render_metrics_t *metrics)
+static int pal3_map_replay_same_key(pal3_renderer_t *r,const pal3_map_replay_key_t *key)
 {
     pal3_map_geometry_t *g=r->map_geometry;
     if(g && g->replay_valid){
         const u32 *first=(const u32 *)key,*second=(const u32 *)&g->replay_key;
-        u32 same=1u;
-        for(u32 i=0;i<sizeof(*key)/4u;++i)if(first[i]!=second[i]){same=0u;break;}
-        if(same){metrics->visible_triangles=g->replay_triangles;metrics->visible_sectors=g->replay_sectors;
-            ++pal3_map_replay_hits;return 1;}
+        for(u32 i=0;i<sizeof(*key)/4u;++i)if(first[i]!=second[i])return 0;
+        return 1;
+    }
+    return 0;
+}
+static int pal3_map_replay_matches(pal3_renderer_t *r,const pal3_map_replay_key_t *key,
+    pal3_render_metrics_t *metrics)
+{
+    pal3_map_geometry_t *g=r->map_geometry;
+    if(g && g->replay_valid==1u && pal3_map_replay_same_key(r,key)){
+        metrics->visible_triangles=g->replay_triangles;metrics->visible_sectors=g->replay_sectors;
+        ++pal3_map_replay_hits;return 1;
     }
     pal3_map_replay_invalidate(r);++pal3_map_replay_misses;return 0;
 }
@@ -198,13 +214,25 @@ static void pal3_map_replay_commit(pal3_renderer_t *r,const pal3_map_replay_key_
 
 static void pal3_free_map_geometry(pal3_renderer_t *r)
 {
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+    pal3_map_opaque_texture=0;
+#endif
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
     pal3_map_tiled_texture=0;
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    pal3_map_tiled_transposed=0;
+#endif
 #endif
     pal3_map_geometry_t *g=r->map_geometry;
     if(g){
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
         pal3_memory_free(g->tiled_textures);
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+        for(u32 slot=0;slot<256u;++slot)if(g->transposed_pages[slot]){
+            pal3_tile_transpose_stats[2]-=40960u;
+            pal3_memory_free(g->transposed_pages[slot]);
+        }
+#endif
 #endif
 #if defined(PAL3_SECTOR_BVH) && PAL3_SECTOR_BVH
         pal3_memory_free(g->sector_bvh);
@@ -215,10 +243,80 @@ static void pal3_free_map_geometry(pal3_renderer_t *r)
 }
 
 #if defined(PAL3_MAP_TILED_TEXTURES) && PAL3_MAP_TILED_TEXTURES
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+#ifndef PAL3_TILE_TRANSPOSE_BUDGET
+#define PAL3_TILE_TRANSPOSE_BUDGET (1024u*1024u)
+#endif
+#ifndef PAL3_TILE_TRANSPOSE_RESERVE
+#define PAL3_TILE_TRANSPOSE_RESERVE (8u*1024u*1024u)
+#endif
+static void pal3_build_transposed_tiles(pal3_map_geometry_t *g,const pal3_scene_asset_t *scene,u32 count)
+{
+    u32 used=pal3_memory_current(),current=pal3_tile_transpose_stats[2];
+    u32 budget=current<PAL3_TILE_TRANSPOSE_BUDGET?PAL3_TILE_TRANSPOSE_BUDGET-current:0u;
+    if(used>=PAL3_MEMORY_HARD_LIMIT || PAL3_MEMORY_HARD_LIMIT-used<=PAL3_TILE_TRANSPOSE_RESERVE)budget=0u;
+    else if(budget>PAL3_MEMORY_HARD_LIMIT-used-PAL3_TILE_TRANSPOSE_RESERVE)
+        budget=PAL3_MEMORY_HARD_LIMIT-used-PAL3_TILE_TRANSPOSE_RESERVE;
+    u32 slots=budget/40960u;if(slots>count)slots=count;
+    if(!slots){++pal3_tile_transpose_stats[7];return;}
+    u32 frequency[256]={0};
+    for(u32 t=0;t<scene->info->texture_count;++t)
+        if(g->tiled_slots[t])frequency[g->tiled_slots[t]-1u]=1u;
+    for(u32 i=0;i<scene->info->triangle_count;++i){
+        u32 texture=scene->triangles[i].texture;
+        if(texture<256u && g->tiled_slots[texture])++frequency[g->tiled_slots[texture]-1u];
+    }
+    for(u32 page=0;page<slots;++page){
+        u32 best=256u;
+        for(u32 slot=0;slot<count;++slot)
+            if(frequency[slot] && (best==256u || frequency[slot]>frequency[best]))best=slot;
+        if(best==256u)break;
+        frequency[best]=0u;
+        /* A small independently owned page avoids a second map-sized
+         * contiguous allocation. Missing pages keep the original sampler. */
+        u16 *copy=pal3_memory_alloc(40960u);
+        if(!copy){++pal3_tile_transpose_stats[7];break;}
+        for(u32 mip=0;mip<2u;++mip){
+            u32 size=mip?64u:128u,offset=mip?16384u:0u;
+            const u16 *original=g->tiled_textures+best*20480u+offset;
+            for(u32 y=0;y<size;++y)for(u32 x=0;x<size;++x){
+                u32 source=(x&7u)|((x&~7u)<<3)|((y&7u)<<3)|((y&~7u)*size);
+                u32 target=(y&7u)|((y&~7u)<<3)|((x&7u)<<3)|((x&~7u)*size);
+                copy[offset+target]=original[source];
+            }
+        }
+        g->transposed_pages[best]=copy;++g->transposed_count;
+        pal3_tile_transpose_stats[2]+=40960u;
+        if(pal3_tile_transpose_stats[2]>pal3_tile_transpose_stats[3])
+            pal3_tile_transpose_stats[3]=pal3_tile_transpose_stats[2];
+    }
+    if(g->transposed_count)++pal3_tile_transpose_stats[6];
+}
+#endif
 /* Keep canonical row-major sources for fallback and actors. Only fully
  * opaque 128 textures and their unchanged 64 mips get immutable tile copies. */
 static void pal3_build_map_tiles(pal3_map_geometry_t *g,const pal3_scene_asset_t *scene)
 {
+#if defined(PAL3_MAP_OPAQUE_FLAGS) && PAL3_MAP_OPAQUE_FLAGS
+    /* No texel copy or allocation. Missing/invalid mips keep checked sampling. */
+    bda_memset(g->tiled_slots,0,sizeof(g->tiled_slots));
+    if(!g->mip_textures || !scene->textures || scene->info->texture_width!=128u ||
+       scene->info->texture_height!=128u || scene->info->texture_count>256u)return;
+    u32 count=0u;
+    for(u32 t=0;t<scene->info->texture_count;++t)if(g->mip_valid[t]){
+        u32 opaque=1u;++count;
+        const u16 *source=scene->textures+t*16384u;
+        for(u32 i=0;i<16384u;++i)if(source[i]==PAL3_ALPHA_KEY_RGB565){opaque=0u;break;}
+        if(opaque){
+            source=g->mip_textures+t*4096u;
+            for(u32 i=0;i<4096u;++i)if(source[i]==PAL3_ALPHA_KEY_RGB565){opaque=0u;break;}
+        }
+        g->tiled_slots[t]=(u16)opaque;
+    }
+    ++pal3_map_opacity_stats[2];pal3_map_opacity_stats[3]+=count;
+    u32 avoided=count*40960u;
+    if(avoided>pal3_map_opacity_stats[4])pal3_map_opacity_stats[4]=avoided;
+#else
     if(!g->mip_textures || scene->info->texture_width!=128u ||
        scene->info->texture_height!=128u || scene->info->texture_count>256u)return;
     u32 count=0u;
@@ -228,19 +326,28 @@ static void pal3_build_map_tiles(pal3_map_geometry_t *g,const pal3_scene_asset_t
     if(!tiles)return;
     u32 slot=0u;
     for(u32 t=0;t<scene->info->texture_count;++t)if(g->mip_valid[t]){
-        g->tiled_slots[t]=(u16)(slot+1u);
+        u32 opaque=1u;
         for(u32 mip=0;mip<2u;++mip){
             u32 size=mip ? 64u:128u;
             const u16 *source=mip ? g->mip_textures+t*4096u:scene->textures+t*16384u;
             u16 *out=tiles+slot*20480u+(mip ? 16384u:0u);
             for(u32 y=0;y<size;++y)for(u32 x=0;x<size;++x){
                 u32 at=(x&7u)|((x&~7u)<<3)|((y&7u)<<3)|((y&~7u)*size);
-                out[at]=source[y*size+x];
+                u16 color=source[y*size+x];
+                if(color==PAL3_ALPHA_KEY_RGB565)opaque=0u;
+                out[at]=color;
             }
         }
+        /* The hot tiled raster may omit alpha tests only after checking
+         * both levels. A sentinel at either level keeps the old path. */
+        g->tiled_slots[t]=opaque ? (u16)(slot+1u):0u;
         ++slot;
     }
     g->tiled_textures=tiles;
+#if defined(PAL3_MAP_TILE_TRANSPOSE) && PAL3_MAP_TILE_TRANSPOSE
+    pal3_build_transposed_tiles(g,scene,count);
+#endif
+#endif
 }
 #endif
 

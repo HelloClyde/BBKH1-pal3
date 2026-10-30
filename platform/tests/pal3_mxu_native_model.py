@@ -15,7 +15,7 @@ class State(c.Structure):
     _fields_=[(n,c.c_void_p) for n in ('read','write','get','set','stop')]+[
         ('xr',c.c_uint32*17),('saved',c.c_uint32*17),('saved_status',c.c_uint32),
         ('error',c.c_uint32),('opcode',c.c_uint32),('operations',c.c_uint64),('calls',c.c_uint64),
-        ('reg_zero',c.c_int),('reg_pc',c.c_int),('reg_status',c.c_int)]
+        ('reg_zero',c.c_int),('reg_pc',c.c_int),('reg_status',c.c_int),('allow_release2',c.c_uint32)]
 
 class Result:
     def __getitem__(self,key):
@@ -39,6 +39,7 @@ class InstructionCounter:
         return self.data.cpu+self.machine.mxu['operations']-self.before
 
 def install(machine,payload):
+    isa=os.environ.get('PAL3_MXU_ISA','mxu1');assert isa in ('mxu1','release2'),isa
     source=Path(__file__).with_name('pal3_mxu_model.c')
     out=source.parents[2]/'build/mxu-model';out.mkdir(exist_ok=True)
     dll=out/(hashlib.sha256(source.read_bytes()).hexdigest()[:16]+'.dll')
@@ -50,6 +51,7 @@ def install(machine,payload):
         setattr(s,field,c.cast(getattr(uclib,name),c.c_void_p).value)
     for i in range(1,16):s.xr[i]=(i*0x1234abcd)&0xffffffff
     s.xr[16]=6;s.reg_zero=UC_MIPS_REG_0;s.reg_pc=UC_MIPS_REG_PC;s.reg_status=UC_MIPS_REG_CP0_STATUS
+    s.allow_release2=int(isa=='release2')
     begin=payload.index(struct.pack('<I',0x50334d58))+4;end=payload.index(struct.pack('<I',0x50334d59),begin)
     result.hook=c.c_size_t()
     status=uclib.uc_hook_add(machine.uc._uch,c.byref(result.hook),UC_HOOK_CODE,

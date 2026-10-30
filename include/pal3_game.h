@@ -726,6 +726,7 @@ typedef struct pal3_game {
     u8 field_effects_mask;
     u16 treasure_hint_object;
     u16 treasure_hint_ticks;
+    pal3_camera_state_t treasure_hint_camera;
     pal3_party_member_state_t party_members[
         PAL3_PARTY_MEMBER_CAPACITY
     ];
@@ -809,6 +810,7 @@ typedef struct pal3_game {
     s16 ski_camera_ground_y;
     u8 touch_destination_active;
     u32 combat_overview_roster;
+    u8 camera_default_option;
 } pal3_game_t;
 
 extern const s16 g_pal3_sine_q15[16];
@@ -880,6 +882,7 @@ int pal3_game_restore_player(
     s16 facing_z_q15
 );
 void pal3_game_camera_default(pal3_game_t *game);
+void pal3_game_camera_preset(pal3_game_t *game, s32 option);
 void pal3_game_camera_follow(pal3_game_t *game, int follow);
 void pal3_game_camera_set(
     pal3_game_t *game,

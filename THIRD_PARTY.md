@@ -5,6 +5,7 @@
 | 兼容引擎基础 | PAL3 for 9588 P197，Apache-2.0；原署名见 reference/NOTICE | 实际修改后的源码在 src/include/tools，保留 Apache 文本，不携带恢复 ZIP 或其他项目工作树 |
 | H1 原生音频 | 本工作区 H1 PAL 音频端口，GPL-3.0-or-later | 组合程序按 GPL-3.0-or-later；不把该许可套在商业游戏数据上 |
 | H1 时钟后端 | 本工作区 H1 PS1 实现，GPL-2.0-or-later | 保留代码及来源，组合使用 GPL-3.0-or-later；不升压 |
+| H1 RGB565 显示后端 | 本工作区 H1 PS1 的 `src/lcd565.c`、`.h`，GPL-2.0-or-later | 适配为 `platform/pal3_lcd565.inc`、`.h`，保留许可；退出展开使用完整 RGB565，来源摘要见显示验证说明 |
 | H1 SDK | bbk-h1-bda-sdk，Apache-2.0，067fe072477861dfc8949d7b1a55279fb92d2548 | sdk/ 固定子模块，未复制/发布整个开发工作区；其 NOTICE 保留于子模块 |
 | H.264 | Android/Hantro 衍生 tinyh264/h264bsd，Apache-2.0；上游 524a702b6d98f8b9271238fdda9a064a1e6861e7 | source headers 与 reference/tinyh264/LICENSE、ORIGIN.json 保留，H1/MXU 改动在本源码中 |
 | Python/Pillow/pyelftools | PSF / MIT-CMU / public domain，具体版本见 requirements | 仅构建工具，不打包解释器、DLL 或库二进制 |

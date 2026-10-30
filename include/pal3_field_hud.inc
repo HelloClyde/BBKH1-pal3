@@ -3,13 +3,24 @@
 #if defined(H1PAL3_NATIVE) && PAL3_FIELD_COMPASS
 #include "pal3_field_art.inc"
 
-static void pal3_draw_compass(pal3_renderer_t *renderer,const pal3_game_t *game)
+/* Cache only the rotated artwork, never the underlying scene. The exact
+ * normalized bearing is the key; alpha is still composed over this frame. */
+typedef struct pal3_compass_sample {u16 offset,color;u8 alpha,reserved;} pal3_compass_sample_t;
+static struct {
+    s32 sine,cosine;
+    u32 count,valid;
+    pal3_compass_sample_t samples[4u*PAL3_COMPASS_EXTENT*PAL3_COMPASS_EXTENT];
+} pal3_compass_cache;
+
+static void PAL3_RENDER_HOT pal3_draw_compass(pal3_renderer_t *renderer,const pal3_game_t *game)
 {
     pal3_accel_camera_t camera;
     s32 sine,cosine;
     pal3_camera_build(game,&camera);
     /* North is -Z; project its horizontal bearing in the active camera. */
     pal3_actor_unit_facing((s16)-camera.basis[2],(s16)-camera.basis[8],&sine,&cosine);
+    if(!pal3_compass_cache.valid || pal3_compass_cache.sine!=sine || pal3_compass_cache.cosine!=cosine){
+    pal3_compass_cache.count=0u;
     for (s32 y=-PAL3_COMPASS_EXTENT;y<PAL3_COMPASS_EXTENT;++y)
       for (s32 x=-PAL3_COMPASS_EXTENT;x<PAL3_COMPASS_EXTENT;++x) {
         s32 sx=(cosine*x+sine*y)/32768+PAL3_COMPASS_SIZE/2;
@@ -18,7 +29,18 @@ static void pal3_draw_compass(pal3_renderer_t *renderer,const pal3_game_t *game)
         u32 a=field_compass_alpha[sy*PAL3_COMPASS_SIZE+sx];
         if (!a)continue;
         u16 source=field_compass_pixels[sy*PAL3_COMPASS_SIZE+sx];
-        u16 *target=&renderer->pixels[(PAL3_COMPASS_CENTER_Y+y)*PAL3_LOGICAL_WIDTH+PAL3_COMPASS_CENTER_X+x];
+        pal3_compass_sample_t *p=&pal3_compass_cache.samples[pal3_compass_cache.count++];
+        p->offset=(u16)((y+PAL3_COMPASS_EXTENT)*PAL3_LOGICAL_WIDTH+x+PAL3_COMPASS_EXTENT);
+        p->color=source;p->alpha=(u8)a;
+    }
+    pal3_compass_cache.sine=sine;pal3_compass_cache.cosine=cosine;pal3_compass_cache.valid=1u;
+    }
+    u16 *origin=renderer->pixels+(PAL3_COMPASS_CENTER_Y-PAL3_COMPASS_EXTENT)*PAL3_LOGICAL_WIDTH+
+        PAL3_COMPASS_CENTER_X-PAL3_COMPASS_EXTENT;
+    for(u32 i=0;i<pal3_compass_cache.count;++i){
+        const pal3_compass_sample_t *p=&pal3_compass_cache.samples[i];
+        u16 *target=origin+p->offset,source=p->color;u32 a=p->alpha;
+        if(a==255u){*target=source;continue;}
         u32 inv=255u-a,dest=*target;
         u32 r=(((source>>11)&31u)*a+((dest>>11)&31u)*inv+127u)/255u;
         u32 g=(((source>>5)&63u)*a+((dest>>5)&63u)*inv+127u)/255u;

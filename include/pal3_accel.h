@@ -22,6 +22,12 @@ extern volatile pal3_accel_stats_t pal3_accel_stats;
 void pal3_accel_transform(const pal3_accel_camera_t *camera,
     const pal3_accel_point_t *source,pal3_accel_point_t *target,u32 count);
 void pal3_accel_rgb565(u32 *target,const u16 *source,u32 count);
+#if defined(PAL3_MXU_RASTER) && PAL3_MXU_RASTER
+/* Opaque tiled rows only: both buffers aligned to four bytes, count in
+ * 4..480 and divisible by four. UV/Z retain modulo-32-bit stepping. */
+void pal3_mxu_tile_span64(u16 *,u16 *,const u16 *,u32,u32,u32,u32,const s32[3]);
+void pal3_mxu_tile_span128(u16 *,u16 *,const u16 *,u32,u32,u32,u32,const s32[3]);
+#endif
 #if defined(PAL3_FUSED_PRESENT) && PAL3_FUSED_PRESENT
 void pal3_accel_rgb565_copy(u32 *target,const u16 *source,u32 count,u16 *shadow);
 #endif
