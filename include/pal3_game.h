@@ -1065,8 +1065,12 @@ int pal3_game_role_fade_out(
 int pal3_game_role_fade_in(
     pal3_game_t *game, s32 role_id
 );
+int pal3_game_prepare_main_role(
+    pal3_game_t *game, pal3_asset_bundle_t *assets, s32 role_id
+);
 int pal3_game_role_set_script(
-    pal3_game_t *game, s32 role_id, u32 procedure_id
+    pal3_game_t *game, pal3_asset_bundle_t *assets,
+    s32 role_id, u32 procedure_id
 );
 int pal3_game_role_set_texture(
     pal3_game_t *game,

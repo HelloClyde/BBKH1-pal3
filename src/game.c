@@ -278,7 +278,9 @@ int pal3_game_role_movement_begin(
     pal3_npc_t *npc;
     const char *action;
     u16 actor_id;
-    if (!game || !assets || mode < 0 || mode > 2)
+    /* Q09/1001 authors mode 9; retail falls back to walking for an unknown
+     * non-run/non-backwards mode. Keep other unsupported values strict. */
+    if (!game || !assets || mode < 0 || (mode > 2 && mode != 9))
         return -1;
     npc = pal3_game_find_npc(game, role_id);
     if (pal3_game_role_is_player(game, role_id)) {
@@ -4401,6 +4403,25 @@ static int pal3_game_ensure_main_role(
     return 0;
 }
 
+int pal3_game_prepare_main_role(
+    pal3_game_t *game, pal3_asset_bundle_t *assets, s32 role_id
+)
+{
+    pal3_npc_t *npc;
+    role_id = pal3_game_resolve_role_id(game, role_id);
+    if (!game || !assets || role_id < 1 || role_id > 5)
+        return -1;
+    if (pal3_game_find_npc(game, role_id))
+        return 0;
+    if (pal3_game_ensure_main_role(game, assets, role_id) != 0)
+        return -2;
+    npc = pal3_game_find_npc(game, role_id);
+    if (!npc)
+        return -3;
+    npc->visible = 0u;
+    return 0;
+}
+
 static int pal3_game_action_advance(
     u32 *ticks,
     u32 duration_ticks,
@@ -6010,16 +6031,24 @@ int pal3_game_role_path_out_step(
     int result;
     s32 delta_x;
     s32 delta_z;
+    s32 *world_x_q16;
+    s32 *world_z_q16;
+    s16 *world_y;
+    s16 *facing_x_q15;
+    s16 *facing_z_q15;
+    u16 *nav_distance;
+    u16 nav_layer;
+    int is_player;
     if (!game || !assets)
         return -1;
-    if (pal3_game_role_is_player(game, role_id))
-        return pal3_game_role_path_step(
-            game, assets, role_id, nav_x, nav_z, mode
-        );
+    is_player = pal3_game_role_is_player(game, role_id);
     npc = pal3_game_find_npc(game, role_id);
-    if (!npc || npc->nav_layer >= assets->scene.nav_layer_count)
+    if (pal3_game_role_position(
+            game, role_id, &world_x_q16, &world_z_q16, &world_y,
+            &facing_x_q15, &facing_z_q15, &nav_distance, &nav_layer
+        ) != 0 || nav_layer >= assets->scene.nav_layer_count)
         return -1;
-    layer = &assets->scene.nav_layers[npc->nav_layer];
+    layer = &assets->scene.nav_layers[nav_layer];
     if (layer->width == 0u || layer->height == 0u ||
         layer->first_cell > assets->scene.nav_cell_count ||
         layer->width > 0xffffffffu / layer->height ||
@@ -6039,7 +6068,8 @@ int pal3_game_role_path_out_step(
      * Q01/yn09a, for example, sends Xue Jian to (24,14) on a 21x23 grid.
      * Resolve that authored outside point to the nearest walkable border
      * cell, then let the normal path follower move there before hiding the
-     * role.  Ordinary RolePathTo keeps its strict in-bounds validation.
+     * role. This applies to the controlled main role too: Q14/1003 sends
+     * the player to (170,-27). Ordinary RolePathTo stays strict.
      */
     if (assets->scene.nav_cells[
             layer->first_cell +
@@ -6071,6 +6101,13 @@ int pal3_game_role_path_out_step(
     );
     if (result < 0)
         return result;
+    if (is_player) {
+        if (result != 0) {
+            game->player.visible = 0u;
+            game->player.moving = 0u;
+        }
+        return result;
+    }
     delta_x = pal3_abs_s32(
         (npc->world_x_q16 - game->player.world_x_q16) / 65536
     );
@@ -6136,6 +6173,8 @@ int pal3_game_role_action_start(
      * These exact retail requests have no clip in any shipped CPK. Q15 asks
      * for 107/J14; Q01's late-night Zhao branch asks 211/J04 after reusing a
      * Jing Tian procedure; and Q01's unclothed Long Kui model asks 298/03.
+     * The chapter sweep also found b10/14 (M10), b06/15 and b15/15
+     * (Q05), and 101/J10 and J16 (Q09/Q08). None exists in retail CPK.
      * The original data continues from the current pose, so retain that
      * bounded behavior instead of inventing an unrelated animation alias.
      */
@@ -6144,7 +6183,14 @@ int pal3_game_role_action_start(
         (actor_id == 211u &&
          pal3_action_name_equal(action, "J04")) ||
         (actor_id == 298u &&
-         pal3_action_name_equal(action, "03"))) {
+         pal3_action_name_equal(action, "03")) ||
+        (actor_id == 0xb00au &&
+         pal3_action_name_equal(action, "14")) ||
+        ((actor_id == 0xb006u || actor_id == 0xb00fu) &&
+         pal3_action_name_equal(action, "15")) ||
+        (actor_id == 101u &&
+         (pal3_action_name_equal(action, "J10") ||
+          pal3_action_name_equal(action, "J16")))) {
         pal3_log_text(PAL3_LOG_SCE "RETAIL_ACTION_NOOP");
         pal3_log_u32(PAL3_LOG_SCE "RETAIL_ACTION_ACTOR=", actor_id);
         return 0;
@@ -6457,14 +6503,23 @@ int pal3_game_role_fade_in(
 }
 
 int pal3_game_role_set_script(
-    pal3_game_t *game, s32 role_id, u32 procedure_id
+    pal3_game_t *game, pal3_asset_bundle_t *assets,
+    s32 role_id, u32 procedure_id
 )
 {
     pal3_npc_t *npc;
     role_id = pal3_game_resolve_role_id(game, role_id);
-    if (!game || role_id <= 0 || procedure_id == 0u)
+    if (!game || !assets || role_id <= 0 || procedure_id == 0u)
         return -1;
     npc = pal3_game_find_npc(game, role_id);
+    /* Scene initializers may bind a main actor's dialogue before that actor
+     * is shown or TeamOpen creates its scene instance (Q08/hn01, 90300).
+     * Materialize the role without making this script assignment show it. */
+    if (!npc && role_id >= 1 && role_id <= 5) {
+        if (pal3_game_prepare_main_role(game, assets, role_id) != 0)
+            return -2;
+        npc = pal3_game_find_npc(game, role_id);
+    }
     if (!npc)
         return -2;
     npc->sce_proc_id = procedure_id;

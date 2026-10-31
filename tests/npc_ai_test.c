@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 /* Exercise static production helpers directly, without a mock AI loop. */
 #include "../src/game.c"
@@ -14,6 +15,8 @@ static unsigned checks;
 #define CHECK(x) do { ++checks; if (!(x)) { fprintf(stderr,"FAIL %d %s\n",__LINE__,#x); return 1; } } while (0)
 void *bda_memset(void *p,int x,bda_size_t n) { return memset(p,x,n); }
 void *bda_memcpy(void *p,const void *s,bda_size_t n) { return memcpy(p,s,n); }
+void *pal3_memory_alloc(u32 n) { return malloc(n); }
+void pal3_memory_free(void *p) { free(p); }
 void pal3_log_u32(const char *s,u32 n) { (void)s;(void)n; }
 void pal3_log_text(const char *s) { (void)s; }
 const pal3_actor_asset_t *pal3_asset_find_actor_clip(const pal3_asset_bundle_t *a,u16 id,const char *name)
@@ -22,6 +25,8 @@ pal3_asset_result_t pal3_asset_bundle_load_actor_clip(pal3_asset_bundle_t *a,u16
 { (void)a;(void)id;(void)name;return PAL3_ASSET_OK; }
 const pal3_actor_asset_t *pal3_asset_default_actor_clip(const pal3_asset_bundle_t *a,u16 id)
 { (void)a;(void)id;return &idle_clip; }
+void pal3_asset_bundle_unload_actor_clip(pal3_asset_bundle_t *a,u16 id,const char *name)
+{ (void)a;(void)id;(void)name; }
 
 static void reset(unsigned mode)
 {
@@ -147,5 +152,48 @@ int main(void)
     for(i=1;i<=5;++i) CHECK(pal3_game_role_set_active(&test_game,&test_assets,i,1)==0);
     CHECK(test_game.npc_count==49);
     for(i=0;i<44;++i) CHECK(test_game.npcs[i].source_role_index==11+i);
+    /* Q08/hn01 assigns Chang Qing's callback before showing role 4. */
+    reset(0);idle_clip.duration_ticks=1;init();
+    CHECK(pal3_game_role_set_script(&test_game,&test_assets,4,1041)==0);
+    CHECK(test_game.npc_count==2);
+    CHECK(test_game.npcs[1].source_role_index==4 && test_game.npcs[1].actor_id==102);
+    CHECK(test_game.npcs[1].sce_proc_id==1041 && !test_game.npcs[1].visible);
+    CHECK(pal3_game_role_set_script(&test_game,&test_assets,4,1042)==0);
+    CHECK(test_game.npc_count==2 && !test_game.npcs[1].visible);
+    CHECK(pal3_game_role_set_active(&test_game,&test_assets,4,1)==0);
+    CHECK(test_game.npcs[1].visible && test_game.npcs[1].sce_proc_id==1042);
+    CHECK(pal3_game_role_set_script(&test_game,&test_assets,4,1043)==0);
+    CHECK(test_game.npcs[1].visible && test_game.npcs[1].sce_proc_id==1043);
+    CHECK(pal3_game_role_set_script(&test_game,&test_assets,12,1041)==-2);
+    CHECK(test_game.npc_count==2);
+    /* Authored retreat beyond NAV applies to player and NPC alike. */
+    reset(0);init();test_game.player.visible=1;
+    test_game.player.world_x_q16=126*12*65536;test_game.player.world_z_q16=0;
+    CHECK(pal3_game_role_path_step(&test_game,&test_assets,-1,170,-27,1)<0);
+    for(i=0;i<100;++i) {
+        int result=pal3_game_role_path_out_step(&test_game,&test_assets,-1,170,-27,1);
+        CHECK(result>=0);
+        if(result) break;
+        CHECK(test_game.player.visible);
+    }
+    CHECK(i<100 && !test_game.player.visible && !test_game.player.moving);
+    CHECK(test_game.player.world_x_q16==127*12*65536);
+    npc->world_x_q16=12*65536;npc->world_z_q16=0;
+    for(i=0;i<100;++i) {
+        int result=pal3_game_role_path_out_step(&test_game,&test_assets,11,-27,0,1);
+        CHECK(result>=0);if(result) break;
+    }
+    CHECK(i<100 && !npc->visible);
+    /* Only verified absent retail animations are harmless no-ops. */
+    reset(0);init();npc->actor_id=0xb00a;
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,11,"14",-2)==0);
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,11,"99",1)<0);
+    npc->actor_id=0xb006;
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,11,"15",-2)==0);
+    npc->actor_id=0xb00f;
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,11,"15",1)==0);
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,-1,"j10",-2)==0);
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,-1,"j16",1)==0);
+    CHECK(pal3_game_role_action_start(&test_game,&test_assets,-1,"j99",1)<0);
     printf("npc AI checks=%u\n",checks);return 0;
 }

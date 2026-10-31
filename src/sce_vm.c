@@ -2178,6 +2178,75 @@ static int pal3_vm_compare(
     }
 }
 
+static int pal3_vm_remove_story_item(pal3_game_t *game, s32 item_id)
+{
+    if (!game || item_id <= 0)
+        return -1;
+    /* Retail RemoveItem removes one copy when owned and otherwise does
+     * nothing. Q08/1029 consumes the same four orbs before and after its
+     * sword-dependent branch; the second request must not abort the story.
+     * Keep the general inventory API strict for purchases and crafting. */
+    if (pal3_game_inventory_count(game, (u32)item_id) == 0u) {
+        pal3_log_u32(PAL3_LOG_SCE "STORY_ITEM_ABSENT=", (u32)item_id);
+        return 0;
+    }
+    return pal3_game_inventory_remove(game, (u32)item_id, 1u);
+}
+
+static int pal3_vm_path_unreachable(int result)
+{
+    /* Bounds, start/step outside NAV, blocked destination, no route.
+     * Retail pathfinding cancels its waiter for these; allocation/capacity
+     * failures and invalid actors remain errors. */
+    return result == -2 || result == -3 || result == -4 || result == -6;
+}
+
+static int pal3_vm_absent_scene_actor_command(
+    const pal3_script_instruction_disk_t *instruction,
+    pal3_asset_bundle_t *assets,
+    pal3_game_t *game
+)
+{
+    s32 role_id = pal3_script_s32(instruction->operands[0]);
+    u32 i;
+    if (!game || !assets)
+        return 0;
+    if (role_id == -1)
+        role_id = game->controlled_actor_id;
+    if (role_id < 1 || role_id > 0xffff)
+        return 0;
+    switch (instruction->opcode) {
+        case 20u: case 21u: case 22u: case 23u: case 24u:
+        case 28u: case 29u: case 71u: case 72u: case 89u:
+        case 116u: case 135u: case 136u: case 201u: case 203u:
+        case 205u: case 206u: case 207u: case 208u: case 209u:
+        case 210u: case 214u: case 221u:
+            break;
+        default:
+            return 0;
+    }
+    /* LoadScene recreates scene NPCs; subsequent staging may address a
+     * hidden main role before TeamOpen/RoleActive has spawned it. */
+    if (role_id <= 5) {
+        /* These setters already create a role when needed. In particular,
+         * hiding an absent optional party member must not load its models. */
+        if (instruction->opcode == 21u || instruction->opcode == 28u ||
+            instruction->opcode == 29u || instruction->opcode == 203u)
+            return 0;
+        return pal3_game_prepare_main_role(game, assets, role_id);
+    }
+    for (i = 0u; i < game->npc_count; ++i)
+        if (game->npcs[i].source_role_index == (u16)role_id)
+            return 0;
+    for (i = 0u; i < assets->scene.role_count; ++i)
+        if (assets->scene.roles[i].index == (u16)role_id)
+            return 0;
+    /* Retail broadcasts have no receiver for stale scene IDs in shared
+     * procedures (Q10's 285, Q11's 16, Q01's 12), and add no waiter. */
+    pal3_log_u32(PAL3_LOG_SCE "ABSENT_SCENE_ROLE=", (u32)role_id);
+    return 1;
+}
+
 static int __attribute__((optimize("Os", "no-inline-functions")))
 pal3_vm_execute(
     pal3_sce_vm_t *vm,
@@ -2193,6 +2262,14 @@ pal3_vm_execute(
     s32 role_id;
     s32 variable_id;
     s32 value;
+    value = pal3_vm_absent_scene_actor_command(instruction, assets, game);
+    if (value != 0) {
+        if (value < 0) {
+            pal3_vm_error(vm, procedure, instruction);
+            return -1;
+        }
+        return 0;
+    }
     /*
      * Retail PAL3 uses GetRoleAtt only once (Q16/124).  Keep it outside the
      * already size-tuned opcode switch: filling its only low-range hole makes
@@ -2416,6 +2493,11 @@ pal3_vm_execute(
                 vm->move_nav_z,
                 vm->move_mode
             );
+            if (pal3_vm_path_unreachable(move_result)) {
+                pal3_game_role_path_cancel(game);
+                pal3_log_text(PAL3_LOG_SCE_ROLE "PATH=UNREACHABLE");
+                return 0;
+            }
             if (move_result < 0) {
                 pal3_log_u32(
                     PAL3_LOG_SCE_ROLE "PATH_RESULT=", (u32)-move_result
@@ -2443,13 +2525,14 @@ pal3_vm_execute(
             }
             return 0;
         case 22u: {
+            const char *action = pal3_script_string(
+                frame->script, instruction->operands[1]
+            );
             int duration = pal3_game_role_action_start(
                 game,
                 assets,
                 pal3_script_s32(instruction->operands[0]),
-                pal3_script_string(
-                    frame->script, instruction->operands[1]
-                ),
+                action,
                 pal3_script_s32(instruction->operands[2])
             );
             if (duration < 0) {
@@ -2525,6 +2608,7 @@ pal3_vm_execute(
         case 29u:
             if (pal3_game_role_set_script(
                     game,
+                    assets,
                     pal3_script_s32(instruction->operands[0]),
                     instruction->operands[1]
                 ) != 0) {
@@ -2672,10 +2756,7 @@ pal3_vm_execute(
         case 47u: {
             s32 item_id =
                 pal3_script_s32(instruction->operands[0]);
-            if (item_id <= 0 ||
-                pal3_game_inventory_remove(
-                    game, (u32)item_id, 1u
-                ) != 0) {
+            if (pal3_vm_remove_story_item(game, item_id) != 0) {
                 pal3_vm_error(vm, procedure, instruction);
                 return -1;
             }
@@ -2735,19 +2816,24 @@ pal3_vm_execute(
             }
             return 0;
         case 51u: {
+            static const u32 skill_actor_ids[5] = {
+                101u, 104u, 106u, 107u, 102u
+            };
             s32 actor_id =
                 pal3_script_s32(instruction->operands[0]);
             s32 skill_id =
                 pal3_script_s32(instruction->operands[1]);
             int add_result;
-            if (actor_id <= 0 || skill_id <= 0) {
+            /* SCE uses party roles 0..4; the combat database uses 101 etc.
+             * In particular Jing Tian's authored role 0 is a valid grant. */
+            if (actor_id < 0 || actor_id >= 5 || skill_id <= 0) {
                 pal3_vm_error(vm, procedure, instruction);
                 return -1;
             }
             add_result = pal3_game_skill_add(
                 game,
                 assets,
-                (u32)actor_id,
+                skill_actor_ids[(u32)actor_id],
                 (u32)skill_id
             );
             if (add_result < 0) {
@@ -4488,6 +4574,11 @@ pal3_sce_vm_update(
                 vm->move_nav_z,
                 vm->move_mode
             );
+        if (!vm->move_out && pal3_vm_path_unreachable(move_result)) {
+            pal3_game_role_path_cancel(game);
+            pal3_log_text(PAL3_LOG_SCE_ROLE "PATH=UNREACHABLE");
+            move_result = 1;
+        }
         if (move_result < 0) {
             const pal3_sce_frame_t *frame =
                 vm->stack_depth != 0u

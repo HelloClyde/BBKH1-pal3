@@ -135,6 +135,20 @@ def complete_actors(install: Path, decoder, output: Path, reports: Path) -> None
         for entry in added:
             b.write_atomic(output / entry.relative_path, b.encode_storage_blob(entry.data))
         b.write_atomic(output / 'manifest.p3m', manifest)
+    # Action coverage alone misses SetRoleTexture's independent actor clips.
+    # In particular Q05/1002 requests 109_B before restoring the neutral skin.
+    from build_story_textures import Resources, audit, build as build_textures
+    import tempfile
+    manifest = (output / 'manifest.p3m').read_bytes()
+    if audit(manifest, Resources(output))['missing']:
+        with tempfile.TemporaryDirectory(prefix='story-textures-', dir=reports) as tmp:
+            patch = Path(tmp)
+            result = build_textures(install, output, patch)
+            for file in sorted(patch.rglob('*')):
+                if file.is_file() and file.name != 'manifest.p3m':
+                    b.write_atomic(output / file.relative_to(patch), file.read_bytes())
+            b.write_atomic(output / 'manifest.p3m', (patch / 'manifest.p3m').read_bytes())
+            write_json(reports / 'story-textures.json', result)
     b.refresh_actor_preload_policy(output)
     restore_mainrole_preloads(output)
     b.refresh_actor_requirement_report(install, decoder, output, reports)

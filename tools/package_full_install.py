@@ -40,7 +40,8 @@ def main():
     for name in sorted(actual):
         file=resources/name
         allowed=name in ('manifest.p3m','PAL3.PAK','PAL3LOD.PAK','PAL3VIS.PAK','PAL3UI.PAK') or (
-            name.startswith('audio/') and file.suffix=='.p3w') or (name.startswith('movie/') and file.suffix=='.p3v')
+            name.startswith('audio/') and file.suffix=='.p3w') or (name.startswith('movie/') and file.suffix=='.p3v') or (
+            name.startswith('role/') and file.suffix=='.p3a')
         assert allowed and '..' not in Path(name).parts,name
         item=expected[name]
         assert file.stat().st_size==item['size'] and sha(file)==item['sha256'],name
