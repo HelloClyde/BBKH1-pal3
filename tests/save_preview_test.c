@@ -13,9 +13,12 @@ void *bda_memset(void *p,int v,bda_size_t n){return memset(p,v,n);}
 void *bda_memcpy(void *p,const void *q,bda_size_t n){return memcpy(p,q,n);}
 int pal3_game_actor_in_team(const pal3_game_t *g,u32 id){(void)g;return id==101u;}
 int pal3_save_slot_fingerprint(u8 slot,u32 *out){CHECK(slot<20u);*out=stamp+slot;return 1;}
+int pal3_save_slot_preview_path(u8 slot,int writing,char path[PAL3_SAVE_PATH_CAPACITY]){
+    (void)writing;snprintf(path,PAL3_SAVE_PATH_CAPACITY,"A:\\PAL3\\PAL3P%03u.DAT",slot);return slot<20u;
+}
 int bda_fs_fopen_raw(const char *p,const char *mode){
-    int slot=(p[9]-'0')*10+p[10]-'0';CHECK(active==-1 && slot>=0 && slot<20);
-    CHECK(!memcmp(p,"A:\\PAL3P0",9u));
+    int slot=(p[14]-'0')*10+p[15]-'0';CHECK(active==-1 && slot>=0 && slot<20);
+    CHECK(!memcmp(p,"A:\\PAL3\\PAL3P0",14u));
     if(mode[0]=='r' && !exists[slot])return 0;
     active=slot;position=0;
     if(mode[0]=='w'){exists[slot]=1;sizes[slot]=0;}return slot+1;

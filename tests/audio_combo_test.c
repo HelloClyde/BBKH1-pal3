@@ -8,6 +8,11 @@ typedef struct fixture_file { unsigned char data[6000]; u32 size; int bad_seek, 
 typedef struct fixture_handle { fixture_file_t *file; u32 position; } fixture_handle_t;
 static fixture_file_t files[5];
 static fixture_handle_t handles[16];
+const char *pal3_audio_music_lookup(const char *scene,const char *subscene,int combat) {
+    (void)subscene;
+    if(scene[0]=='!')return combat ? "absent" : "NONE";
+    return combat ? "fx" : "bg";
+}
 static s16 captured[PAL3_AUDIO_BLOCK_SAMPLES];
 static unsigned checks, open_handles, opened, closed, write_budget, output_rate, output_stops;
 static int attenuation=7;
@@ -18,7 +23,7 @@ int bda_fs_file_is_valid(int file) {return file>0 && file<16 && handles[file].fi
 int pal3_asset_open_file(const char *path) {
     int index=-1,i;
     if (strstr(path,"\\music\\bg.p3w")) index=0;
-    else if (strstr(path,"\\sfx\\fx.p3w")) index=1;
+    else if (strstr(path,"\\sfx\\fx.p3w") || strstr(path,"\\music\\fx.p3w")) index=1;
     else if (strstr(path,"\\sfx\\cb501.p3w")) index=2;
     else if (strstr(path,"\\movie\\mv.p3w")) index=3;
     else if (strstr(path,"\\sfx\\bad.p3w")) index=4;
@@ -171,6 +176,24 @@ int main(void) {
         pal3_audio_set_volumes(&audio,0,100);pump_one(&audio);
         for(i=0;i<512;++i)CHECK(captured[i]==0);
         CHECK(audio.movie.sample_position>position);finish(&audio);
+    }
+    {
+        u32 position;int field;
+        pal3_audio_init(&audio);CHECK(!pal3_audio_play_scene_music(&audio,"M00","room"));
+        pump_one(&audio);position=audio.music.sample_position;field=audio.music.file;
+        for(unsigned battle=0;battle<50u;++battle) {
+            CHECK(!pal3_audio_begin_combat_music(&audio,"M00","room"));
+            CHECK(audio.field_music.file==field && audio.field_music.sample_position==position && open_handles==2u);
+            CHECK(pal3_audio_begin_combat_music(&audio,"M00","room")==-1);
+            pump_one(&audio);CHECK(audio.field_music.sample_position==position);
+            pal3_audio_end_combat_music(&audio);pal3_audio_end_combat_music(&audio);
+            CHECK(audio.music.file==field && audio.music.sample_position==position && open_handles==1u);
+        }
+        CHECK(pal3_audio_begin_combat_music(&audio,"!","room")==-2);
+        CHECK(audio.music.file==field && audio.music.sample_position==position && open_handles==1u);
+        CHECK(!pal3_audio_begin_combat_music(&audio,"M00","room"));
+        CHECK(!pal3_audio_play_combo(&audio,"cb501") && audio.field_music.file==field);
+        CHECK(open_handles==3u);finish(&audio);
     }
     printf("audio combo checks=%u handles=%u\n",checks,open_handles);return 0;
 }

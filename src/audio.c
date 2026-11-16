@@ -514,6 +514,42 @@ void pal3_audio_stop_music(pal3_audio_t *audio)
     pal3_log_text(PAL3_LOG_AUDIO "MUSIC=STOP");
 }
 
+int pal3_audio_play_scene_music(pal3_audio_t *audio,const char *scene,const char *subscene)
+{
+    const char *name=pal3_audio_music_lookup(scene,subscene,0);
+    if(!audio || !name)return -1;
+    if(audio->music.active && pal3_audio_name_equal(audio->music.name,name))return 0;
+    return pal3_audio_play_music(audio,name,0);
+}
+
+int pal3_audio_begin_combat_music(pal3_audio_t *audio,const char *scene,const char *subscene)
+{
+    const char *name=pal3_audio_music_lookup(scene,subscene,1);
+    int result;
+    if(!audio || !name || audio->combat_music_active)return -1;
+    /* Keep the field stream, decoder and cursor intact while battle owns
+     * the output. A failed music open must not discard the field stream. */
+    audio->field_music=audio->music;
+    bda_memset(&audio->music,0,sizeof(audio->music));
+    result=pal3_audio_play_music(audio,name,0);
+    if(result!=0) {
+        audio->music=audio->field_music;
+        bda_memset(&audio->field_music,0,sizeof(audio->field_music));
+        return result;
+    }
+    audio->combat_music_active=1u;
+    return 0;
+}
+
+void pal3_audio_end_combat_music(pal3_audio_t *audio)
+{
+    if(!audio || !audio->combat_music_active)return;
+    pal3_audio_stream_close(&audio->music);
+    audio->music=audio->field_music;
+    bda_memset(&audio->field_music,0,sizeof(audio->field_music));
+    audio->combat_music_active=0u;
+}
+
 int pal3_audio_play_movie(
     pal3_audio_t *audio, const char *name
 )
@@ -767,6 +803,8 @@ void pal3_audio_shutdown(pal3_audio_t *audio)
     pal3_audio_stream_close(&audio->sfx);
     pal3_audio_stream_close(&audio->movie);
     pal3_audio_stream_close(&audio->combo);
+    pal3_audio_stream_close(&audio->field_music);
+    audio->combat_music_active=0u;
     if (audio->output_open) {
         bda_audio_set_attenuation((u32)audio->original_attenuation);
         bda_audio_stop();

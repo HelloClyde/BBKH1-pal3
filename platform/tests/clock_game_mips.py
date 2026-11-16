@@ -49,7 +49,7 @@ class ClockRegisterModel:
             assert not self.audio_active and not self.audio_queue,'PLL changed with PCM running/queued'
             assert value&0x300==0x100
             mhz=12*((value>>23)+2)/(((value>>18)&31)+2)
-            assert mhz in (336,408)
+            assert mhz in (336,384,408)
             c=r[0x10000000];divs=(1,2,3,4,6,8,12,16,24,32)
             assert max(mhz/divs[(c>>s)&15] for s in (4,8,12))<=112
             assert mhz/(r[0x10000068]+1)<=24 and mhz/(r[0x1000006c]+1)<=48
@@ -63,6 +63,10 @@ class ClockMachine(ClockRegisterModel,Original):
     instance=None
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs);ClockMachine.instance=self
+        # This clock-backend integration probe explicitly opts in; the game
+        # default is off and must not be changed to satisfy the probe.
+        from clock_settings_mips import config_file,config_path
+        self.files[config_path()]=config_file(2)
 
 def main():
     scenarios.ScenarioMachine=ClockMachine

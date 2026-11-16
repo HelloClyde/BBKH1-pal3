@@ -11,6 +11,8 @@ from pal3_effect_bake import OriginalVisualSampler,BakedQuad
 
 class OriginalFieldSampler(OriginalVisualSampler):
     FUNCTIONS=dict(OriginalVisualSampler.FUNCTIONS,
+        grid=(0x10b8,0x4c9550,0x4c98f0,0x4c9750,0x4ca1d0,0x4c9ed0,0x4c9ca0),
+        shock=(0x10b0,0x4d3870,0x4d3ad0,0x4d3a50,0x4d4340,0x4d3dc0,0x4d4110),
         meteor=(0x10d0,0x4cb3a0,0x4cb800,0x4cb5e0,0x4cc290,0x4cbfc0,0x4cbc50))
     def __init__(self,runtime,engine,archive,database_bytes=b''):
         super().__init__(runtime,engine,database_bytes,archive)

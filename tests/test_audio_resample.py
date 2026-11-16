@@ -9,7 +9,7 @@ class ResampleTests(unittest.TestCase):
             exe=Path(folder)/'test.exe'
             result=subprocess.run([cc,'-std=gnu11','-O2','-flto','-ffunction-sections','-fdata-sections',
                 '-Wno-pointer-to-int-cast','-Wno-int-to-pointer-cast',
-                '-I',str(ROOT/'platform'),'-I',str(ROOT.parent/'vendor/h1-sdk/sdk/include'),
+                '-I',str(ROOT/'platform'),'-I',str(ROOT/'sdk/sdk/include'),
                 str(ROOT/'tests/audio_resample_test.c'),'-Wl,--gc-sections','-o',str(exe)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             result=subprocess.run([str(exe)],capture_output=True,text=True)

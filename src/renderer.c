@@ -2,6 +2,7 @@
 #include "pal3_platform.h"
 #include "pal3_renderer.h"
 #include "pal3_performance_render.h"
+#include "pal3_skill_visual.h"
 #include "pal3_memory.h"
 #include "pal3_diagnostics.h"
 #include "pal3_nav.h"
@@ -32,6 +33,9 @@ static void pal3_transform_batch(const pal3_game_t *,const pal3_accel_camera_t *
 
 #define PAL3_FRAME_PIXELS (PAL3_LOGICAL_WIDTH * PAL3_LOGICAL_HEIGHT)
 #define PAL3_FRAME_BYTES (PAL3_FRAME_PIXELS * 2u)
+static u32 pal3_baked_skill_ticks(pal3_renderer_t *,const pal3_asset_bundle_t *,u32,u32);
+static int pal3_draw_baked_skill(pal3_renderer_t *,const pal3_asset_bundle_t *,
+    const pal3_game_t *,u32,u32,u32,s32,s32,s32);
 
 /* Optional direct map target. The owned sample pair stays independent of the
  * native actor/UI framebuffer. Raster and pre-AA retain their native stride. */
@@ -3786,6 +3790,8 @@ static void pal3_draw_combat_effect(
     u32 wait_ticks;
     u32 duration_ticks;
     u32 style;
+    u32 baked_slot=0u;
+    pal3_combatant_t anchor;
     if (!renderer || !combatant || !effect ||
         effect->effect_id == 0u ||
         effect->effect_id == 0xffffu)
@@ -3793,6 +3799,12 @@ static void pal3_draw_combat_effect(
     wait_ticks = ((u32)effect->wait_q4 * 30u + 8u) / 16u;
     duration_ticks =
         ((u32)effect->duration_q4 * 30u + 8u) / 16u;
+    {
+        const pal3_combat_effect_disk_t *link=pal3_asset_find_combat_effect(assets,game->combat.event_id);
+        if(link && link->effect_ids[0]!=effect->effect_id)baked_slot=1u;
+        u32 original=pal3_baked_skill_ticks(renderer,assets,baked_slot,effect->effect_id);
+        if(original>duration_ticks)duration_ticks=original;
+    }
     if (phase < wait_ticks)
         return;
     local_phase = phase - wait_ticks;
@@ -3801,6 +3813,24 @@ static void pal3_draw_combat_effect(
         return;
     if ((effect->flags & PAL3_COMBAT_EFFECT_RECEIVER_ACTOR) != 0u)
         height = 105;
+    if(effect->flags&5u) {
+        const pal3_combat_t *c=&game->combat;
+        if(!c->event_source_side && c->event_source_index<c->ally_count)combatant=&c->allies[c->event_source_index];
+        else if(c->event_source_side && c->event_source_index<c->enemy_count)combatant=&c->enemies[c->event_source_index];
+    } else if(effect->flags&2u) {
+        const pal3_combat_t *c=&game->combat;long long sums[3]={0,0,0};u32 count=0u;
+        for(u32 side=0u;side<2u;++side) {
+            const pal3_combatant_t *list=side?c->enemies:c->allies;
+            u32 n=side?c->enemy_count:c->ally_count,mask=side?c->event_enemy_target_mask:c->event_ally_target_mask;
+            for(u32 i=0;i<n;++i)if(mask&(1u<<i)) {
+                sums[0]+=list[i].world_x_q16;sums[1]+=list[i].world_y;sums[2]+=list[i].world_z_q16;++count;
+            }
+        }
+        if(count){anchor=*combatant;anchor.world_x_q16=(s32)(sums[0]/count);anchor.world_y=(s16)(sums[1]/count);
+            anchor.world_z_q16=(s32)(sums[2]/count);combatant=&anchor;}
+    }
+    if(pal3_draw_baked_skill(renderer,assets,game,baked_slot,effect->effect_id,local_phase,
+            combatant->world_x_q16/4096,(s32)combatant->world_y*16,combatant->world_z_q16/4096))return;
     if (pal3_draw_effect_visual(
             renderer,
             assets,
@@ -3892,6 +3922,26 @@ static void pal3_draw_combat_effect(
             y + radius + 3,
             0xffe0u
         );
+    }
+}
+
+void pal3_renderer_prepare_combat_effects(pal3_renderer_t *renderer,
+    const pal3_asset_bundle_t *assets,pal3_game_t *game)
+{
+    const pal3_combat_effect_disk_t *effect;
+    pal3_combat_t *combat;
+    if(!renderer || !assets || !game || !game->combat.active)return;
+    combat=&game->combat;
+    if(!combat->event_effect_ticks || combat->event_kind==PAL3_COMBAT_EVENT_ALLY_COMBO)return;
+    effect=pal3_asset_find_combat_effect(assets,combat->event_id);
+    if(!effect)return;
+    for(u32 i=0;i<2u;++i) {
+        if(!effect->effect_ids[i] || effect->effect_ids[i]==0xffffu)continue;
+        u32 count=pal3_baked_skill_ticks(renderer,assets,i,effect->effect_ids[i]);
+          if(count)combat->skill_visual_pending=1u;
+        u32 total=count+((u32)effect->wait_q4[i]*30u+8u)/16u;
+        if(count && total>combat->event_effect_age && total-combat->event_effect_age>combat->event_effect_ticks)
+            combat->event_effect_ticks=(u16)(total-combat->event_effect_age);
     }
 }
 
@@ -4979,7 +5029,7 @@ static void pal3_draw_combat_overlay(pal3_renderer_t *renderer,
     const pal3_input_state_t *input)
 {
     const pal3_combat_t *combat=&game->combat;
-    pal3_combat_effect_view_t effects[2];u32 i,j;
+    pal3_combat_effect_view_t effects[2];u32 i,j,centered_drawn=0u;
     int original=pal3_performance_draw(renderer,assets,game);
     if(combat->combo_pending==1u)return;
     renderer->ui_reference=0u;
@@ -4990,7 +5040,13 @@ static void pal3_draw_combat_overlay(pal3_renderer_t *renderer,
         const pal3_combat_feedback_t *f=enemy?&combat->enemy_feedback[index]:&combat->ally_feedback[index];
         u32 mask=enemy?combat->event_enemy_target_mask:combat->event_ally_target_mask;
         if(!original && combat->event_effect_ticks && (mask&(1u<<index)))
-            for(j=0;j<2u;++j)pal3_draw_combat_effect(renderer,assets,assets->scene.info,game,p,f,&effects[j],combat->event_effect_age,240,100);
+            for(j=0;j<2u;++j) {
+                if(effects[j].flags&7u) {
+                    if(centered_drawn&(1u<<j))continue;
+                    centered_drawn|=1u<<j;
+                }
+                pal3_draw_combat_effect(renderer,assets,assets->scene.info,game,p,f,&effects[j],combat->event_effect_age,240,100);
+            }
     }
     if(!pal3_combat_ui_draw(renderer,assets,game,input)){
         pal3_draw_utf8_line(renderer,&assets->font,"战斗界面资源读取失败",100,100,0xf800u);
@@ -7493,15 +7549,27 @@ void pal3_renderer_error(
     const pal3_input_state_t *input
 )
 {
+    char display_path[64];
+    u32 path_index=0u;
     if (!renderer || !renderer->pixels || !renderer->depth)
         return;
+    /* The emergency font has uppercase ASCII and '/', but no lowercase or
+       backslash. Keep the original logical path in diagnostics, and make
+       its emergency display readable even when the resource font is absent. */
+    while(asset_path && asset_path[path_index] && path_index+1u<sizeof(display_path)) {
+        u8 c=(u8)asset_path[path_index];
+        if(c>=(u8)'a' && c<=(u8)'z')c=(u8)(c-(u8)'a'+(u8)'A');
+        if(c==(u8)'\\')c=(u8)'/';
+        display_path[path_index++]=(char)c;
+    }
+    display_path[path_index]='\0';
     pal3_clear(renderer);
     renderer->ui_reference = 1u;
     pal3_fill_rect(renderer, 12, 60, 296, 112, 0x1800u);
     pal3_outline_rect(renderer, 12, 60, 296, 112, 0xf800u);
     pal3_draw_text(renderer, 26, 77, "PAL3 ASSET ERROR", 0xffffu);
     pal3_draw_text(renderer, 26, 98, error_text, 0xffe0u);
-    pal3_draw_text(renderer, 26, 114, asset_path, 0x07ffu);
+    pal3_draw_text(renderer, 26, 114, display_path, 0x07ffu);
     pal3_draw_text(renderer, 26, 132, "PAL3 DATA: B: FIRST, A: FALLBACK", 0xffffu);
     pal3_draw_text(renderer, 26, 149, "ESC TO EXIT", 0xffffu);
     if (input)

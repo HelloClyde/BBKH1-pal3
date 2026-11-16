@@ -3,17 +3,58 @@
 #include "pal3_save.h"
 
 /* Scoped path override for synchronous, single-threaded slot I/O. */
-static char g_save_slot_path[24];
+static char g_save_slot_path[PAL3_SAVE_PATH_CAPACITY];
 static const char *pal3_save_current_path(void)
 { return g_save_slot_path[0] ? g_save_slot_path : PAL3_SAVE_PATH; }
 
-static void pal3_save_select_slot(u8 slot)
+static void pal3_save_make_path(char path[PAL3_SAVE_PATH_CAPACITY],
+    int slot, int preview, int legacy)
 {
-    static const char pattern[]="A:\\PAL3S000.DAT";
-    u32 i;
-    for(i=0u;i<sizeof(pattern);++i)g_save_slot_path[i]=pattern[i];
-    g_save_slot_path[9]=(char)('0'+slot/10u);
-    g_save_slot_path[10]=(char)('0'+slot%10u);
+    const char *prefix=legacy ? "A:\\" : "A:\\PAL3\\";
+    const char *name=slot<0 ? "PAL3SAVE.DAT" :
+        preview ? "PAL3P000.DAT" : "PAL3S000.DAT";
+    u32 i=0u,n=0u;
+    while(prefix[i])path[n++]=prefix[i++];
+    for(i=0u;name[i];++i)path[n+i]=name[i];
+    path[n+i]='\0';
+    if(!legacy && pal3_asset_resource_drive()=='B')path[0]='B';
+    if(slot>=0) {
+        path[n+6u]=(char)('0'+slot/10);
+        path[n+7u]=(char)('0'+slot%10);
+    }
+}
+
+/* Resolve once per load so all snapshot extensions use the same file. An
+ * existing invalid new save remains an error, rather than loading stale data. */
+static int pal3_save_select_read(int slot)
+{
+    int legacy,file;
+    for(legacy=0;legacy<2;++legacy) {
+        pal3_save_make_path(g_save_slot_path,slot,0,legacy);
+        file=bda_fs_fopen_raw(g_save_slot_path,"rb");
+        if(bda_fs_file_is_valid(file)) {
+            (void)bda_fs_close_raw(file);return 1;
+        }
+    }
+    if(slot==0)return pal3_save_select_read(-1);
+    return 0;
+}
+
+int pal3_save_slot_preview_path(u8 slot,int writing,
+    char path[PAL3_SAVE_PATH_CAPACITY])
+{
+    if(slot>=PAL3_UI_SAVE_SLOT_COUNT || !path)return 0;
+    if(writing)pal3_save_make_path(path,slot,1,0);
+    else {
+        int found=pal3_save_select_read(slot);
+        if(found) {
+            int legacy=g_save_slot_path[7]!='\\';
+            pal3_save_make_path(path,slot,1,legacy);
+        }
+        g_save_slot_path[0]='\0';
+        if(!found)return 0;
+    }
+    return 1;
 }
 
 #define PAL3_SAVE_MAGIC PAL3_FOURCC('P', '3', 'V', '\0')
@@ -2598,8 +2639,8 @@ static int pal3_save_snapshot_valid(
         rotation->slots[index].sequence == slot->sequence;
 }
 
-pal3_save_result_t __attribute__((optimize("Os", "no-inline-functions")))
-pal3_save_write(
+static pal3_save_result_t __attribute__((optimize("Os", "no-inline-functions")))
+pal3_save_write_current(
     const pal3_asset_bundle_t *assets,
     const pal3_game_t *game,
     const pal3_sce_vm_t *vm,
@@ -2964,8 +3005,8 @@ pal3_save_write(
     return PAL3_SAVE_OK;
 }
 
-pal3_save_result_t __attribute__((optimize("Os", "no-inline-functions")))
-pal3_save_read(
+static pal3_save_result_t __attribute__((optimize("Os", "no-inline-functions")))
+pal3_save_read_current(
     pal3_asset_bundle_t *assets,
     pal3_game_t *game,
     pal3_sce_vm_t *vm,
@@ -3228,6 +3269,8 @@ pal3_save_read(
             else
                 (void)pal3_audio_play_music(audio, music_name, 0);
         }
+        if(music_state==0 || (music_state>0 && music_name[0]=='\0'))
+            (void)pal3_audio_play_scene_music(audio,assets->current_scene,assets->current_subscene);
     }
     return PAL3_SAVE_OK;
 }
@@ -3248,15 +3291,34 @@ const char *pal3_save_result_text(pal3_save_result_t result)
     }
 }
 
+pal3_save_result_t pal3_save_write(
+    const pal3_asset_bundle_t *assets,const pal3_game_t *game,
+    const pal3_sce_vm_t *vm,const pal3_audio_t *audio)
+{
+    pal3_save_result_t result;
+    pal3_save_make_path(g_save_slot_path,-1,0,0);
+    result=pal3_save_write_current(assets,game,vm,audio);
+    g_save_slot_path[0]='\0';return result;
+}
+
+pal3_save_result_t pal3_save_read(
+    pal3_asset_bundle_t *assets,pal3_game_t *game,
+    pal3_sce_vm_t *vm,pal3_audio_t *audio)
+{
+    pal3_save_result_t result;
+    (void)pal3_save_select_read(-1);
+    result=pal3_save_read_current(assets,game,vm,audio);
+    g_save_slot_path[0]='\0';return result;
+}
+
 int pal3_save_slot_exists(u8 slot)
 {
     int file,exists;
     if(slot>=PAL3_UI_SAVE_SLOT_COUNT)return 0;
-    pal3_save_select_slot(slot);
-    file=bda_fs_fopen_raw(pal3_save_current_path(),"rb");
-    if(!bda_fs_file_is_valid(file) && slot==0u) {
-        g_save_slot_path[0]='\0';file=bda_fs_fopen_raw(PAL3_SAVE_PATH,"rb");
+    if(!pal3_save_select_read(slot)) {
+        g_save_slot_path[0]='\0';return 0;
     }
+    file=bda_fs_fopen_raw(pal3_save_current_path(),"rb");
     g_save_slot_path[0]='\0';
     if(!bda_fs_file_is_valid(file))return 0;
     exists=bda_fs_seek_raw(file,0,BDA_SEEK_END)>0;
@@ -3269,8 +3331,8 @@ pal3_save_result_t pal3_save_write_slot(u8 slot,
 {
     pal3_save_result_t result;
     if(slot>=PAL3_UI_SAVE_SLOT_COUNT)return PAL3_SAVE_ERR_ARGUMENT;
-    pal3_save_select_slot(slot);
-    result=pal3_save_write(assets,game,vm,audio);
+    pal3_save_make_path(g_save_slot_path,slot,0,0);
+    result=pal3_save_write_current(assets,game,vm,audio);
     g_save_slot_path[0]='\0';
     /* The title's existing load entry continues to open the most recent
      * save; each numbered slot remains an independently recoverable file. */
@@ -3283,13 +3345,9 @@ pal3_save_result_t pal3_save_read_slot(u8 slot,
     pal3_sce_vm_t *vm,pal3_audio_t *audio)
 {
     pal3_save_result_t result;
-    int file;
     if(slot>=PAL3_UI_SAVE_SLOT_COUNT)return PAL3_SAVE_ERR_ARGUMENT;
-    pal3_save_select_slot(slot);
-    file=bda_fs_fopen_raw(pal3_save_current_path(),"rb");
-    if(bda_fs_file_is_valid(file))(void)bda_fs_close_raw(file);
-    else if(slot==0u)g_save_slot_path[0]='\0';
-    result=pal3_save_read(assets,game,vm,audio);
+    (void)pal3_save_select_read(slot);
+    result=pal3_save_read_current(assets,game,vm,audio);
     g_save_slot_path[0]='\0';
     return result;
 }
@@ -3298,10 +3356,10 @@ int pal3_save_slot_fingerprint(u8 slot,u32 *fingerprint)
 {
     u8 headers[52];u32 crc=0xffffffffu,i,bit;int file,size,ok;
     if(slot>=PAL3_UI_SAVE_SLOT_COUNT || !fingerprint)return 0;
-    pal3_save_select_slot(slot);file=bda_fs_fopen_raw(pal3_save_current_path(),"rb");
-    if(!bda_fs_file_is_valid(file) && slot==0u) {
-        g_save_slot_path[0]='\0';file=bda_fs_fopen_raw(PAL3_SAVE_PATH,"rb");
+    if(!pal3_save_select_read(slot)) {
+        g_save_slot_path[0]='\0';return 0;
     }
+    file=bda_fs_fopen_raw(pal3_save_current_path(),"rb");
     g_save_slot_path[0]='\0';if(!bda_fs_file_is_valid(file))return 0;
     size=bda_fs_seek_raw(file,0,BDA_SEEK_END);
     ok=size>=(int)sizeof(pal3_save_file_disk_t) && bda_fs_seek_raw(file,0,BDA_SEEK_SET)==0 &&

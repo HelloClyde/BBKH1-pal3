@@ -52,6 +52,7 @@ typedef struct pal3_audio {
     pal3_audio_stream_t sfx;
     pal3_audio_stream_t movie;
     pal3_audio_stream_t combo;
+    pal3_audio_stream_t field_music;
     s16 output[PAL3_AUDIO_BLOCK_SAMPLES];
     s16 scratch[PAL3_AUDIO_BLOCK_SAMPLES];
     s16 combo_scratch[PAL3_AUDIO_BLOCK_SAMPLES];
@@ -66,6 +67,7 @@ typedef struct pal3_audio {
     u8 pending_sfx;
     u8 sfx_family_indices[2];
     u8 music_volume,sfx_volume,reserved_volume[2];
+    u8 combat_music_active;
 } pal3_audio_t;
 
 void pal3_audio_init(pal3_audio_t *audio);
@@ -84,6 +86,10 @@ void pal3_audio_stop_movie(pal3_audio_t *audio);
 int pal3_audio_play_combo(pal3_audio_t *audio, const char *name);
 void pal3_audio_stop_combo(pal3_audio_t *audio);
 void pal3_audio_stop_music(pal3_audio_t *audio);
+const char *pal3_audio_music_lookup(const char *scene,const char *subscene,int combat);
+int pal3_audio_play_scene_music(pal3_audio_t *audio,const char *scene,const char *subscene);
+int pal3_audio_begin_combat_music(pal3_audio_t *audio,const char *scene,const char *subscene);
+void pal3_audio_end_combat_music(pal3_audio_t *audio);
 void pal3_audio_pump(pal3_audio_t *audio);
 void pal3_audio_log_perf(pal3_audio_t *audio);
 void pal3_audio_shutdown(pal3_audio_t *audio);

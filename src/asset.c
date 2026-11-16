@@ -347,11 +347,38 @@ static int pal3_resource_open_on_drive(
 )
 {
     char physical_path[PAL3_MANIFEST_PATH_CAPACITY];
+    int file;
+    u32 alias=0u,index;
     if (!pal3_resource_physical_path(
             logical_path, drive, physical_path
         ))
         return -1;
-    return bda_fs_fopen_raw(physical_path, "rb");
+    file=bda_fs_fopen_raw(physical_path,"rb");
+#ifdef H1PAL3_NATIVE
+    /* Accept DOS-style uppercase names on case-sensitive file APIs. Retry
+       reads on the same drive; never change GBK bytes or write paths. */
+    if(!bda_fs_file_is_valid(file)) {
+        for(index=0u;physical_path[index];++index) {
+            u8 c=(u8)physical_path[index];
+            if(c>=(u8)'a' && c<=(u8)'z') {
+                physical_path[index]=(char)(c-(u8)'a'+(u8)'A');alias=1u;
+            }
+        }
+        if(alias)file=bda_fs_fopen_raw(physical_path,"rb");
+    }
+#else
+    (void)index;
+#endif
+    /* Report startup probes only; ordinary missing loose files are expected
+       when resources live inside PAK and must not flood the diagnostic log. */
+    {
+        static const char manifest[]="A:\\PAL3\\manifest.p3m";
+        for(index=0u;manifest[index] && logical_path[index]==manifest[index];++index) {}
+        if(!manifest[index] && !logical_path[index])
+            pal3_log_u32(drive=='B' ? "RESOURCE_B_MANIFEST=" : "RESOURCE_A_MANIFEST=",
+                bda_fs_file_is_valid(file) ? (alias ? 2u : 1u) : 0u);
+    }
+    return file;
 }
 
 char pal3_asset_resource_drive(void)
@@ -700,6 +727,7 @@ static pal3_asset_result_t pal3_pack_validate(
     const pal3_pack_section_t *sections;
     u32 table_size;
     u32 index;
+    u32 actual_crc;
 
     if (!pack || !pack->data || pack->size < PAL3_PACK_HEADER_SIZE)
         return PAL3_ASSET_ERR_SIZE;
@@ -719,11 +747,19 @@ static pal3_asset_result_t pal3_pack_validate(
             header->section_table_offset, table_size, pack->size
         ))
         return PAL3_ASSET_ERR_LAYOUT;
-    if (pal3_crc32(
+    actual_crc = pal3_crc32(
             pack->data + PAL3_PACK_HEADER_SIZE,
             pack->size - PAL3_PACK_HEADER_SIZE
-        ) != header->payload_crc32)
+        );
+    if (actual_crc != header->payload_crc32) {
+#if defined(H1PAL3_NATIVE) && defined(PAL3_BOOT_TRACE) && PAL3_BOOT_TRACE
+        pal3_log_u32("ASSET_DECODED_SIZE=", pack->size);
+        pal3_log_u32("ASSET_EXPECTED_CRC=", header->payload_crc32);
+        pal3_log_u32("ASSET_ACTUAL_CRC=", actual_crc);
+        pal3_boot_checkpoint("STARTUP=ASSET_CRC_FAILED");
+#endif
         return PAL3_ASSET_ERR_CRC;
+    }
 
     sections = (const pal3_pack_section_t *)(
         pack->data + header->section_table_offset

@@ -8,6 +8,7 @@
 #define PAL3_INDEXED_MAP 1
 #define PAL3_MAP_MIP64 1
 #include "../src/renderer.c"
+#include "../src/skill_visual.c"
 
 typedef struct tracked_block {void *pointer;size_t size;int live;unsigned owners_before;} tracked_block_t;
 static tracked_block_t blocks[128];

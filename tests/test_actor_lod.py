@@ -1,4 +1,4 @@
-import hashlib,os,struct,subprocess,sys,tempfile,unittest
+import hashlib,os,shutil,struct,subprocess,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/legacy_assets'))
@@ -7,6 +7,8 @@ from pack_asset_bundle import build_asset_bundle
 
 class ActorLodTest(unittest.TestCase):
     def test_atomic_switch_memory_failure_and_quality_selection(self):
+        cc=shutil.which('gcc')
+        if not cc:self.skipTest('host GCC required')
         with tempfile.TemporaryDirectory(dir=ROOT/'build') as tmp:
             root=Path(tmp);(root/'role').mkdir();(root/'lod1/role').mkdir(parents=True);(root/'lod2/role').mkdir(parents=True)
             frames=[(-10,0,0),(10,0,0),(0,80,0),(0,40,5)]*2
@@ -31,9 +33,9 @@ class ActorLodTest(unittest.TestCase):
             bundle,_=build_asset_bundle(root)
             (root/'full.p3a.tmp').rename(root/'role/102_C01.p3a')
             (root/'PAL3LOD.PAK').write_bytes(bundle)
-            exe=root/'test.exe';env=os.environ.copy();env['PATH']='C:/msys64/ucrt64/bin;'+env['PATH']
-            cmd=['C:/msys64/ucrt64/bin/gcc.exe','-O2','-flto','-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
-                 '-DH1PAL3_NATIVE=1','-DPAL3_ACTOR_LOD=1','-DPAL3_ACTOR_CLIP_BOUNDS_CULL=1','-Iinclude','-Iplatform','-I../vendor/h1-sdk/sdk/include',
+            exe=root/'test.exe';env=os.environ.copy()
+            cmd=[cc,'-O2','-flto','-ffunction-sections','-fdata-sections','-Wl,--gc-sections',
+                 '-DH1PAL3_NATIVE=1','-DPAL3_ACTOR_LOD=1','-DPAL3_ACTOR_CLIP_BOUNDS_CULL=1','-Iinclude','-Iplatform','-Isdk/sdk/include',
                  'tests/actor_lod_test.c','tests/actor_lod_renderer_test.c','-o',str(exe)]
             p=subprocess.run(cmd,cwd=ROOT,env=env,capture_output=True,text=True);self.assertEqual(p.returncode,0,p.stdout+p.stderr)
             p=subprocess.run([str(exe),str(root)],cwd=ROOT,env=env,capture_output=True,text=True)

@@ -204,6 +204,36 @@ static int lz4_decode(const u8 *source, u32 size, u8 *output, u32 expected)
     return out==expected;
 }
 
+int pal3_performance_unpack_frame(const u8 *source,u32 size,void *output,u32 expected,u32 crc)
+{
+    return source && output && lz4_decode(source,size,output,expected) &&
+        ~crc_update(0xffffffffu,output,expected)==crc;
+}
+
+int pal3_performance_unpack_frame32(const u8 *source,u32 size,void *output,
+    u32 expected,u32 crc,void *scratch,u32 scratch_size)
+{
+    u32 padded,base;
+    if(!source || !output || !scratch || !expected || (expected&63u) ||
+       expected>8192u*64u)return 0;
+    padded=(expected+2047u)&~2047u;
+    if(padded>scratch_size || !lz4_decode(source,size,scratch,padded))return 0;
+    for(base=0u;base<expected;base+=2048u) {
+        const u8 *planes=(const u8 *)scratch+base;
+        u32 quads=(expected-base)/64u;
+        if(quads>32u)quads=32u;
+        for(u32 q=0u;q<quads;++q) {
+            u32 *dst=(u32 *)((u8 *)output+base+q*64u);
+            for(u32 word=0u;word<16u;++word) {
+                const u8 *p=planes+word*128u+q;
+                dst[word]=(u32)p[0]|((u32)p[32]<<8)|
+                    ((u32)p[64]<<16)|((u32)p[96]<<24);
+            }
+        }
+    }
+    return ~crc_update(0xffffffffu,output,expected)==crc;
+}
+
 int pal3_performance_frame(u32 age, const pal3_performance_quad_t **quads, u32 *count)
 {
     const performance_frame_t *frame;

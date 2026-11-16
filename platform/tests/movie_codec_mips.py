@@ -101,6 +101,9 @@ def main():
         if source.name not in ('main.c','platform_bbk.c'):command+=['--source',str(source)]
     command+=['--source',str(ROOT/'platform/tests/movie_codec_probe.c')];subprocess.run(command,check=True)
     m=MovieMachine(out/'H1PAL3.bda',root,out,'fixture',100,cases=cases);failure=None
+    # This probe exercises clock/PCM integration with an explicit opt-in.
+    from clock_settings_mips import config_file,config_path
+    m.files[config_path()]=config_file(2)
     try:
         while not m.finished and time.monotonic()-m.started<600:
             m.uc.emu_start(m.uc.reg_read(UC_MIPS_REG_PC) or 0x83c00020,0,timeout=20_000_000,count=0)

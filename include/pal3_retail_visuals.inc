@@ -279,6 +279,7 @@ static void pal3_retail_scene_release(pal3_renderer_t *renderer,pal3_retail_rend
     pal3_free_map_geometry(renderer);renderer->map_geometry=base;data->overlay_geometry=0;
     pal3_asset_unload_image(&data->scene_visual);
     for(u32 i=0;i<data->field_count;++i)pal3_asset_unload_image(&data->field[i]);
+    pal3_skill_visual_release();
     for(u32 i=0;i<2u;++i){pal3_asset_unload_image(&data->field_chunks[i]);data->field_chunk_keys[i]=data->field_chunk_ages[i]=0u;}
     data->field_chunk_tick=0u;
     data->field_count=0u;data->scene_owner=0;
@@ -315,7 +316,9 @@ static void pal3_retail_release(pal3_renderer_t *renderer)
 static const pal3_pack_section_t *pal3_retail_section(const pal3_pack_t *pack,u32 type,u32 stride)
 {
     const pal3_pack_section_t *s=pal3_pack_find_section(pack,type);
-    if(!s || !stride || s->stride!=stride || s->count>1000000u || s->size%stride || s->count!=s->size/stride)return 0;
+    u32 limit=type==0x20021u ? 16u*1024u*1024u :
+        (type==0x20019u || type==0x2001au) ? 4u*1024u*1024u : 1000000u;
+    if(!s || !stride || s->stride!=stride || s->count>limit || s->size%stride || s->count!=s->size/stride)return 0;
     return s;
 }
 
@@ -458,6 +461,40 @@ static const pal3_performance_quad_t *pal3_retail_field_quads(pal3_retail_render
     if(m[0]!=chunk*64u || !m[1] || m[1]>64u || frame<m[0] || frame-m[0]>=m[1] ||
         m[2]>first || m[3]!=q->count || first-m[2]>q->count || count>q->count-(first-m[2]))return 0;
     return (const void *)(p->data+q->offset+(first-m[2])*64u);
+}
+
+static u32 pal3_baked_skill_ticks(pal3_renderer_t *r,const pal3_asset_bundle_t *assets,u32 slot,u32 group)
+{
+    (void)r;(void)assets;
+    return pal3_skill_visual_prepare(slot,group);
+}
+
+static int pal3_draw_baked_skill(pal3_renderer_t *r,const pal3_asset_bundle_t *assets,
+    const pal3_game_t *game,u32 slot,u32 group,u32 age,s32 x,s32 y,s32 z)
+{
+    if(!pal3_skill_visual_prepare(slot,group))return 0;
+    const pal3_performance_quad_t *quads;u32 count;
+    int result=pal3_skill_visual_frame(slot,age,&quads,&count);
+    if(result<0)return 0;
+    if(!result)return 1;
+    pal3_accel_camera_t c;pal3_camera_build(game,&c);
+    pal3_effect_camera_t camera;
+    for(u32 i=0;i<3u;++i)camera.eye_q4[i]=c.eye[i]*16;
+    for(u32 i=0;i<9u;++i)camera.basis_q15[i]=c.basis[i];
+    camera.focal=pal3_camera_focal_length(assets->scene.info,game);
+    camera.center_y=pal3_camera_center_y(assets->scene.info,game);
+    s32 origin[3]={x,y,z};
+    for(u32 i=0;i<count;++i) {
+        pal3_performance_quad_t q=quads[i];
+        for(u32 j=0;j<12u;++j) {
+            long long v=(long long)q.xyz_q4[j]+origin[j%3u];
+            if(v<(-2147483647LL-1LL) || v>2147483647LL)return 0;
+            q.xyz_q4[j]=(s32)v;
+        }
+        pal3_renderer_effect_quad(r,&camera,&q,pal3_skill_visual_texture(slot,q.texture),
+            pal3_skill_visual_pixels(slot),pal3_skill_visual_alpha(slot));
+    }
+    return 1;
 }
 
 static void pal3_draw_retail_field(pal3_renderer_t *r,const pal3_asset_bundle_t *assets,

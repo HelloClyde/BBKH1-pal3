@@ -58,7 +58,12 @@ class Lcd565Model:
     def verify_display_restored(self):
         assert self.uc.reg_read(UC_MIPS_REG_CP0_STATUS)==self.initial_cp0
         clock=struct.unpack('<52I',self.read(self.meta['symbols']['h1_clock_stats'],208))
-        assert clock[2]==2 and clock[3]==0 and clock[8:19]==clock[41:52]
+        if clock[2]==0:
+            assert not any(clock),'unused clock backend has state'
+            assert not any(a in (0x10000000,0x10000010,0x10000064,0x10000068,0x1000006c)
+                           for a,_,_ in self.clock_writes),'off retuned CPU/SDRAM'
+        else:
+            assert clock[2]==2 and clock[3]==0 and clock[8:19]==clock[41:52]
         assert all(self.clock_regs[a]==v for a,v in self.lcd_original.items())
         assert struct.unpack('<I',self.read(self.lcd_depth,4))[0]==self.lcd_initial_depth
         assert struct.unpack('<I',self.read(self.lcd_descriptor+12,4))[0]==self.lcd_command

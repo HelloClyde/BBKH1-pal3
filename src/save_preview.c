@@ -11,12 +11,6 @@ static u32 preview_crc(const pal3_save_preview_t *p)
     }
     return ~crc;
 }
-static void preview_path(char path[20],u8 slot)
-{
-    static const char pattern[]="A:\\PAL3P000.DAT";u32 i;
-    for(i=0u;i<sizeof(pattern);++i)path[i]=pattern[i];
-    path[9]=(char)('0'+slot/10u);path[10]=(char)('0'+slot%10u);
-}
 void pal3_save_preview_capture(u16 *preview,const u16 *scene)
 {
     u32 x,y;
@@ -36,7 +30,7 @@ void pal3_save_preview_capture(u16 *preview,const u16 *scene)
 }
 int pal3_save_preview_write(u8 slot,const u16 *pixels,const pal3_game_t *game)
 {
-    pal3_save_preview_t p;char path[20];int file,ok;u32 member;
+    pal3_save_preview_t p;char path[PAL3_SAVE_PATH_CAPACITY];int file,ok;u32 member;
     if(!pixels || !game || slot>=PAL3_UI_SAVE_SLOT_COUNT)return 0;
     bda_memset(&p,0,sizeof(p));
     if(!pal3_save_slot_fingerprint(slot,&p.save_fingerprint))return 0;
@@ -45,15 +39,18 @@ int pal3_save_preview_write(u8 slot,const u16 *pixels,const pal3_game_t *game)
         if(pal3_game_actor_in_team(game,game->party_members[member].actor_id)) {
             p.actor_id=game->party_members[member].actor_id;p.level=game->party_members[member].level;break;
         }
-    bda_memcpy(p.pixels,pixels,sizeof(p.pixels));p.crc32=preview_crc(&p);preview_path(path,slot);
+    bda_memcpy(p.pixels,pixels,sizeof(p.pixels));p.crc32=preview_crc(&p);
+    if(!pal3_save_slot_preview_path(slot,1,path))return 0;
     file=bda_fs_fopen_raw(path,"wb");if(!bda_fs_file_is_valid(file))return 0;
     ok=bda_fs_write_raw(file,&p,sizeof(p))==(int)sizeof(p);(void)bda_fs_close_raw(file);return ok;
 }
 int pal3_save_preview_read(u8 slot,pal3_save_preview_t *p)
 {
-    char path[20];int file,ok;u32 fingerprint;
+    char path[PAL3_SAVE_PATH_CAPACITY];int file,ok;u32 fingerprint;
     if(!p || slot>=PAL3_UI_SAVE_SLOT_COUNT)return 0;
-    bda_memset(p,0,sizeof(*p));preview_path(path,slot);file=bda_fs_fopen_raw(path,"rb");
+    bda_memset(p,0,sizeof(*p));
+    if(!pal3_save_slot_preview_path(slot,0,path))return 0;
+    file=bda_fs_fopen_raw(path,"rb");
     if(!bda_fs_file_is_valid(file))return 0;
     ok=bda_fs_seek_raw(file,0,BDA_SEEK_END)==(int)sizeof(*p) && bda_fs_seek_raw(file,0,BDA_SEEK_SET)==0 &&
         bda_fs_read_raw(file,p,sizeof(*p))==(int)sizeof(*p);(void)bda_fs_close_raw(file);

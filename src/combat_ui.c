@@ -359,6 +359,8 @@ static void event(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pal3_com
 int pal3_combat_ui_draw(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pal3_game_t *g,const pal3_input_state_t *input)
 {
     const pal3_combat_t *c=&g->combat;u32 phase=c->phase;
+    if(c->skill_visual_pending && (phase==PAL3_COMBAT_PHASE_VICTORY || phase==PAL3_COMBAT_PHASE_DEFEAT))
+        phase=PAL3_COMBAT_PHASE_TIME;
     battle_ui.assets=a;
     if(!battle_ui.ready && !battle_ui.failed){
         if(pal3_asset_load_font(&battle_ui.font,"A:\\PAL3\\ui\\battle\\font.p3f"))battle_ui.failed=1u;

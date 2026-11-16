@@ -44,6 +44,8 @@ int pal3_renderer_init(
 void pal3_renderer_shutdown(pal3_renderer_t *renderer);
 /* Call before replacing scene/save assets to release derived map data. */
 void pal3_renderer_release_map_cache(pal3_renderer_t *renderer);
+void pal3_renderer_prepare_combat_effects(pal3_renderer_t *renderer,
+    const pal3_asset_bundle_t *assets,pal3_game_t *game);
 #if PAL3_ACTOR_LOD
 /* Run between logic and drawing, with the mutable asset owner. */
 void pal3_renderer_update_actor_lod(pal3_asset_bundle_t *assets,const pal3_game_t *game,int force_full,int allow_streaming);

@@ -19,6 +19,9 @@ def main():
     p.add_argument('--bench',type=Path,required=True);p.add_argument('--output-dir',type=Path,required=True);a=p.parse_args()
     a.output_dir.mkdir(parents=True,exist_ok=True)
     m=StorageMachine(a.bda,a.resources,a.output_dir,'title',25);m.bench=a.bench
+    # Preserve the benchmark's fixed clock explicitly now that default is off.
+    from clock_settings_mips import config_file,config_path
+    m.files[config_path()]=config_file(2)
     while not m.finished and time.monotonic()-m.started<180:
         m.uc.emu_start(m.uc.reg_read(UC_MIPS_REG_PC) or 0x83c00020,0,timeout=20_000_000,count=100_000_000)
     probe=list(struct.unpack('<148I',m.read(m.meta['symbols']['pal3_storage_probe'],592)))

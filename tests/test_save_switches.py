@@ -21,6 +21,7 @@ class SaveSwitchTests(unittest.TestCase):
                        "-I", str(ROOT / "platform"), "-I", str(ROOT / "include"),
                        str(ROOT / "src/game.c"),
                        str(ROOT / "src/sword.c"),
+                       str(ROOT / "src/save_preview.c"),
                        str(ROOT / "tests/save_switches_test.c"),
                        "-Wl,--gc-sections", "-o", str(executable)]
             built = subprocess.run(command, text=True, capture_output=True)

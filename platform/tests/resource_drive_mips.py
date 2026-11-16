@@ -37,6 +37,10 @@ class DriveMachine(ClockRegisterModel,Pal3Machine):
                 return 0
             if self.partial and name[0] == "B" and relative.lower() != "manifest.p3m":
                 return 0
+            # Configuration is writable user data in the selected resource
+            # tree. Keep source assets read-only; writes remain in memory.
+            if relative.lower() == "pal3cfg.dat" and any(c in mode for c in "wa+"):
+                return super().fopen(path, mode_pointer, *args)
             if key in self.files:
                 stream = io.BytesIO(self.files[key])
             else:

@@ -23,7 +23,7 @@ static struct {
     pal3_image_asset_t common,page,portraits,preview,book,book_controls;
     u16 *backdrop;
     s16 page_id,preview_id;
-    u8 ready,failed,pressed,music,sfx,sword_from_item,touch_latched,refresh_pending;
+    u8 ready,failed,pressed,music,sfx,sword_from_item,touch_latched,refresh_pending,clock_level;
     u8 slots[PAL3_UI_SAVE_SLOT_COUNT];
     u16 list[PAL3_INVENTORY_CAPACITY];
     u32 count,preview_item;
@@ -283,6 +283,21 @@ static pal3_menu_command_t confirm_update(pal3_menu_t *m,u32 keys,int touch,s32 
     return PAL3_MENU_COMMAND_NONE;
 }
 
+static void clock_setting(pal3_menu_t *m,pal3_config_t *config,u8 level)
+{
+    if(level>=PAL3_CPU_CLOCK_LEVELS || level==config->cpu_clock_level)return;
+    u8 previous=config->cpu_clock_level;
+    config->cpu_clock_level=level;
+    if(pal3_config_save(config)!=PAL3_CONFIG_OK) {
+        config->cpu_clock_level=previous;
+        pal3_menu_set_status(m,"CONFIG FAILED");
+    } else {
+        pal3_menu_set_status(m,"重开程序后生效");
+        pal3_log_u32("CONFIG_CPU_NEXT_MHZ=",pal3_config_cpu_mhz(config));
+    }
+    ui.clock_level=config->cpu_clock_level;
+}
+
 pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
     const pal3_asset_bundle_t *a,const pal3_input_state_t *in,
     pal3_config_t *config,pal3_audio_t *audio)
@@ -308,6 +323,7 @@ pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
     if(touch)ui.touch_latched=1u;
     ui.pressed=(u8)((in->held&PAL3_ACTION_CONFIRM)!=0u || in->pointer_down);
     ui.music=config->music_volume;ui.sfx=config->sfx_volume;
+    ui.clock_level=config->cpu_clock_level;
     if(m->mode==PAL3_MENU_MODE_TITLE_LOAD &&
        ((keys&(PAL3_ACTION_CANCEL|PAL3_ACTION_MENU)) || (touch && inside(x,y,458,246,22,26)))) {
         if(m->ui_confirm)m->ui_confirm=0u;
@@ -423,10 +439,11 @@ pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
         }
         if(keys&PAL3_ACTION_CANCEL){m->ui_focus=UI_TABS;return command;}
         if(m->mode==PAL3_MENU_MODE_GAME_OVER) {
-            if(keys&(PAL3_ACTION_UP|PAL3_ACTION_DOWN))m->ui_system=m->ui_system==1u ? 6u:1u;
+            if(keys&PAL3_ACTION_DOWN)m->ui_system=m->ui_system==1u ? 6u:m->ui_system==6u ? 7u:1u;
+            if(keys&PAL3_ACTION_UP)m->ui_system=m->ui_system==1u ? 7u:m->ui_system==7u ? 6u:1u;
         } else {
-            if(keys&PAL3_ACTION_UP)m->ui_system=(u8)((m->ui_system+6u)%7u);
-            if(keys&PAL3_ACTION_DOWN)m->ui_system=(u8)((m->ui_system+1u)%7u);
+            if(keys&PAL3_ACTION_UP)m->ui_system=(u8)((m->ui_system+7u)%8u);
+            if(keys&PAL3_ACTION_DOWN)m->ui_system=(u8)((m->ui_system+1u)%8u);
         }
         if(touch) {
             if(inside(x,y,4,16,72,20) && m->mode!=PAL3_MENU_MODE_GAME_OVER && m->mode!=PAL3_MENU_MODE_TITLE_LOAD){m->ui_system=0u;keys|=PAL3_ACTION_CONFIRM;}
@@ -436,6 +453,12 @@ pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
             else if(inside(x,y,443,49,24,155))m->ui_system=3u;
             else if(inside(x,y,386,204,94,18)){m->ui_system=4u;keys|=PAL3_ACTION_CONFIRM;}
             else if(inside(x,y,386,224,94,18)){m->ui_system=5u;keys|=PAL3_ACTION_CONFIRM;}
+            else if(inside(x,y,150,208,204,19)) {
+                u32 level=(x-150u)/70u;
+                if(level<PAL3_CPU_CLOCK_LEVELS && (x-150u)%70u<64u) {
+                    m->ui_system=7u;clock_setting(m,config,(u8)level);
+                }
+            }
             else if(inside(x,y,92,22,278,150)) {
                 m->ui_slot=(u8)(m->ui_first_slot+(y-22u)/50u);
                 if(m->mode==PAL3_MENU_MODE_TITLE_LOAD)m->ui_system=1u;
@@ -459,6 +482,10 @@ pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
                 s32 position=(s32)y-56;*volume=(u8)(position<0 ? 100:position>139 ? 0:100-position*100/139);changed=1;
             }
             if(changed){pal3_audio_set_volumes(audio,config->music_volume,config->sfx_volume);(void)pal3_config_save(config);}
+        }
+        if(m->ui_system==7u && (keys&(PAL3_ACTION_LEFT|PAL3_ACTION_RIGHT|PAL3_ACTION_CONFIRM))) {
+            u8 next=(u8)((config->cpu_clock_level+((keys&PAL3_ACTION_LEFT)?2u:1u))%PAL3_CPU_CLOCK_LEVELS);
+            clock_setting(m,config,next);
         }
         if(keys&PAL3_ACTION_CONFIRM) {
             if(m->ui_system<2u){
@@ -906,6 +933,15 @@ static void draw_system(pal3_renderer_t *r,const pal3_menu_t *m,u8 aa,u8 bilinea
     }
     text(r,"轻量抗锯齿",389,207,0xffffu);text(r,aa ? "开":"关",457,207,0xffffu);
     text(r,"双线性",389,227,0xffffu);text(r,bilinear ? "开":"关",457,227,0xffffu);
+    text(r,"CPU超频",102,212,0xffffu);
+    for(i=0u;i<PAL3_CPU_CLOCK_LEVELS;++i) {
+        static const char *const labels[]={"关闭","384MHz","408MHz"};
+        s32 x=150+(s32)i*70;
+        outline(r,x,208,64,19,ui.clock_level==i ? 0xffe0u:0x7befu);
+        centered(r,labels[i],x+32,212,60,ui.clock_level==i ? 0xffe0u:0xffffu);
+    }
+    if(!m->status[0])pal3_ui_text_draw(r,"退出程序重开后生效",150,229,0xffffu,1u);
+    if(m->ui_focus==UI_CONTENT && m->ui_system==7u)outline(r,98,205,269,23,0xffe0u);
     if(m->ui_focus==UI_CONTENT && m->ui_system>=2u && m->ui_system<=5u) {
         if(m->ui_system<4u)outline(r,m->ui_system==2u ? 395:443,51,24,145,0xffe0u);
         else outline(r,384,m->ui_system==4u ? 204:224,94,18,0xffe0u);

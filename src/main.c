@@ -1338,6 +1338,8 @@ pal3_run_game(
             return PAL3_RUN_LOAD_FAILED;
         }
     }
+    if(start_mode!=PAL3_START_LOAD_GAME)
+        (void)pal3_audio_play_scene_music(&audio,assets->current_scene,assets->current_subscene);
     if (autotest_enabled && autotest.has_rotation) {
         rotation = (pal3_rotation_t)autotest.rotation;
         pal3_log_text(
@@ -2018,6 +2020,7 @@ pal3_run_game(
                 pal3_game_combat_update(
                     &game, assets, &logic_input
                 );
+                pal3_renderer_prepare_combat_effects(&renderer,assets,&game);
                 if (game.combat.presentation_error) {
                     pal3_log_text("COMBAT_PERFORMANCE=ABORT");
                     pal3_performance_release();
@@ -2062,6 +2065,7 @@ pal3_run_game(
 #endif
                     pal3_asset_result_t end_result =
                         pal3_game_combat_end(&game, assets);
+                    pal3_audio_end_combat_music(&audio);
                     int resume_result;
                     pal3_log_u32(
                         PAL3_LOG_COMBAT "END_RESULT=", end_result
@@ -2261,6 +2265,8 @@ pal3_run_game(
 #endif
                 int combat_begin_result =
                     pal3_game_combat_begin(&game, assets);
+                if(combat_begin_result==0)
+                    (void)pal3_audio_begin_combat_music(&audio,assets->current_scene,assets->current_subscene);
                 if (combat_begin_result == 0 &&
                     autotest_enabled &&
                     autotest.has_combat_ally_hp) {
@@ -2340,6 +2346,7 @@ pal3_run_game(
                         break;
                     }
                     pal3_game_scene_changed(&game, assets);
+                    (void)pal3_audio_play_scene_music(&audio,assets->current_scene,assets->current_subscene);
                     pal3_log_u32(
                         PAL3_LOG_SCE_SCENE "TRIANGLES=",
                         assets->scene.info->triangle_count
@@ -2840,8 +2847,12 @@ int bda_main(void)
     int result;
 
     pal3_memory_reset();
+#if !defined(H1PAL3_NATIVE) || !defined(PAL3_BOOT_TRACE) || !PAL3_BOOT_TRACE
     pal3_log_reset();
+#endif
+    pal3_boot_checkpoint("STARTUP=PLATFORM_BEGIN");
     if (pal3_platform_init(&platform) != 0) {
+        pal3_boot_checkpoint("STARTUP=PLATFORM_FAILED");
         (void)bda_msgbox(
             "PAL3 FOR H1", "Unable to initialize framebuffer."
         );
@@ -2852,7 +2863,7 @@ int bda_main(void)
         "FRAMEBUFFER_ROTATE_180=", platform.framebuffer.rotate_180
     );
 #if defined(H1PAL3_NATIVE) && PAL3_CPU_MHZ > 336
-    pal3_log_u32("CPU_CLOCK_REQUEST_MHZ=",PAL3_CPU_MHZ);
+    pal3_log_u32("CPU_CLOCK_REQUEST_MHZ=",h1pal3_clock_requested_mhz());
     pal3_log_u32("CPU_CLOCK_START_STATE=",h1_clock_stats[2]);
     pal3_log_u32("CPU_CLOCK_START_ERROR=",h1_clock_stats[3]);
     pal3_log_u32("CPU_CLOCK_RUNNING_CPCCR=",h1_clock_stats[30]);
@@ -2864,14 +2875,20 @@ int bda_main(void)
         pal3_log_u32("STORAGE_BENCH_RESULT=",pal3_asset_storage_benchmark());
     }
 #endif
+    pal3_boot_checkpoint("STARTUP=ASSETS_BEGIN");
     asset_result = pal3_asset_bundle_load_title(&assets);
     if (asset_result != PAL3_ASSET_OK) {
         pal3_log_text("ASSET_LOAD=FAILED");
         pal3_log_text(pal3_asset_result_text(asset_result));
+        pal3_log_text("ASSET_LOGICAL_PATH=");
+        pal3_log_text(pal3_asset_last_path());
+        pal3_log_text(pal3_asset_resource_drive()=='B' ? "ASSET_DRIVE=B" : "ASSET_DRIVE=A");
+        pal3_boot_checkpoint("STARTUP=ASSETS_FAILED");
         result = pal3_run_error(&platform, asset_result);
     } else {
         const char *title_status = "";
         pal3_log_text("TITLE_ASSETS=READY");
+        pal3_boot_checkpoint("STARTUP=TITLE_READY");
         if (pal3_read_autotest_config(&autotest_probe)) {
             pal3_log_text("TITLE=BYPASS_AUTOTEST");
             asset_result = pal3_asset_bundle_prepare_gameplay(&assets);

@@ -606,6 +606,7 @@ typedef struct pal3_combat {
     u8 ai_settings[PAL3_COMBAT_ALLY_CAPACITY];
     u8 ai_return_phase;
     u8 combo_pending;
+    u8 skill_visual_pending;
     u8 combo_target;
     u8 presentation_error;
     u8 ui_category;

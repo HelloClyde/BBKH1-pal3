@@ -141,8 +141,10 @@ def main():
             assert 'MENU=OPEN' in log,'M did not open the pause menu'
             assert 'MENU_SAVE_RESULT=0' in log and 'MENU_LOAD_RESULT=0' in log,'save/load menu did not complete'
             assert not ({36,27,25}&m.physical_keys),'menu key was not released'
-            assert 'a:\\pal3save.dat' in m.files,'save file not written'
-            (out/'PAL3SAVE.DAT').write_bytes(m.files['a:\\pal3save.dat'])
+            save_path=(PREFIX+'PAL3SAVE.DAT').lower()
+            assert save_path in m.files,'save file not written in the game data directory'
+            assert 'a:\\pal3save.dat' not in m.files,'new save leaked into the legacy root'
+            (out/'PAL3SAVE.DAT').write_bytes(m.files[save_path])
         if args.case=='final-battle':
             assert 'COMBAT=BEGIN' in log and 'COMBAT=DEFEAT' in log,'battle did not execute to defeat'
             assert 'COMBAT_END_RESULT=0' in log and 'SCE_COMBAT_RESUME_RESULT=0' in log,'battle resources/VM did not return'

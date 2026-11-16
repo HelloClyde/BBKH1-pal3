@@ -15,7 +15,7 @@ from unicorn.x86_const import UC_X86_REG_ECX,UC_X86_REG_EIP
 
 
 class OriginalGroupSchedule:
-    def __init__(self,runtime,dll,database,*,visual_factory=None):
+    def __init__(self,runtime,dll,database,*,visual_factory=None,instruction_limit=2_000_000):
         from pal3_effect_bake import OriginalVisualSampler
         from pal3_formats import CpkArchive,LzoDecoder
         from pal3_convert import locate_lzo
@@ -24,6 +24,7 @@ class OriginalGroupSchedule:
         self.cpu=self.visual.cpu
         self.database=read_retail_database(database)
         self.database_bytes=database
+        self.instruction_limit=instruction_limit
         self.types=self.database.types_by_crc
         c=self.cpu
         c.write(0x1895561,b'\x01')
@@ -50,6 +51,9 @@ class OriginalGroupSchedule:
             'action':(0x100,0x4c04c0,0x4c0650,0x4c0640,0x4c09e0,0x4c0740,0),
             'camera':(0x100,0x4c3450,0x4c0650,0x4d33a0,0x4c3770,0x4c3570,0),
             'quake':(0x100,0x4d3280,0x4c0650,0x4d33a0,0x4d33b0,0x4c29a0,0),
+            # CEffModel is a stage/model controller. Its retail Draw slot is
+            # the no-op 0x408bd0; preserve its original task/update lifecycle.
+            'model':(0x68,0x4cfc70,0x4cfeb0,0x4cfe20,0x4d03b0,0x4cffb0,0x408bd0),
         })
         self.records=[];self.groups=[];self.group=None;self.tick=0;self.seconds=0.
         self.null=c.alloc(16);c.patch_return(self.null)
@@ -136,7 +140,7 @@ class OriginalGroupSchedule:
             if tick:c.call(0x513060,self.frame,struct.unpack('<2I',struct.pack('<d',1./30)))
             self.seconds=c.f32(self.frame+0x50)
             self.visual.sounds=[]
-            c.call(0x4cdb70,self.manager,[float(self.seconds)])
+            c.call(0x4cdb70,self.manager,[float(self.seconds)],instruction_limit=self.instruction_limit)
             for obj,record in self.by_object.items():
                 if c.read(obj+8,1)==b'\x01' and 'ended_tick' not in record:
                     record['ended_tick']=tick

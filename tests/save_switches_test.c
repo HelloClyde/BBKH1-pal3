@@ -10,6 +10,7 @@
 #define pal3_game_refresh_skills test_refresh_skills
 #include "../src/save.c"
 #include "field_skill_fixture.h"
+#include "pal3_save_preview.h"
 
 static unsigned char disk[65536], snapshot[65536], v5_fixture[65536];
 static unsigned disk_size, position, checks;
@@ -21,6 +22,17 @@ static pal3_audio_t audio;
 static char restored_music[8];
 static unsigned refresh_calls;
 static int refresh_result;
+static char resource_drive='A';
+static int path_mode, active_path=-1, deny_path_writes;
+static struct {
+    char path[PAL3_SAVE_PATH_CAPACITY];
+    unsigned size;
+    unsigned char bytes[65536];
+} path_files[16];
+static unsigned path_count;
+char pal3_asset_resource_drive(void) { return resource_drive; }
+static int text_equal(const char *a,const char *b)
+{ while(*a && *a==*b){++a;++b;} return *a==*b; }
 static void copy_text(char *out, const char *in)
 { while ((*out++ = *in++) != '\0') {} }
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #c); return 1; } } while (0)
@@ -37,12 +49,33 @@ const pal3_combat_skill_disk_t *pal3_asset_find_combat_skill(const pal3_asset_bu
 }
 int bda_fs_fopen_raw(const char *path, const char *mode)
 {
-    (void)path; position=0;
+    if(path_mode) {
+        unsigned i;
+        if(active_path!=-1)return -1;
+        if(mode[0]!='r' || mode[1]=='+') {
+            if(deny_path_writes || memcmp(path+1,":\\PAL3\\",7u))return -1;
+        }
+        for(i=0;i<path_count;++i)if(text_equal(path,path_files[i].path))break;
+        if(i==path_count) {
+            if(mode[0]!='w' || path_count==16u)return -1;
+            copy_text(path_files[i].path,path);++path_count;
+        }
+        active_path=(int)i;disk_size=path_files[i].size;exists=1;
+        memcpy(disk,path_files[i].bytes,disk_size);
+    }
+    position=0;
     if (mode[0]=='w') { exists=1; disk_size=0; memset(disk,0,sizeof disk); }
     return exists ? 1 : -1;
 }
 int bda_fs_file_is_valid(int f) { return f==1; }
-int bda_fs_close_raw(int f) { (void)f; return 0; }
+int bda_fs_close_raw(int f) {
+    (void)f;
+    if(path_mode && active_path>=0) {
+        path_files[active_path].size=disk_size;
+        memcpy(path_files[active_path].bytes,disk,disk_size);active_path=-1;
+    }
+    return 0;
+}
 int bda_fs_seek_raw(int f, s32 offset, int whence)
 {
     (void)f;
@@ -102,6 +135,8 @@ int pal3_sce_vm_set_global(pal3_sce_vm_t *v,s16 id,s32 value)
 { u32 i=v->global_count++;v->globals[i].id=id;v->globals[i].value=value;v->globals[i].used=1;return 0; }
 int pal3_audio_play_music(pal3_audio_t *a,const char *name,s32 mode) { (void)a;(void)mode;copy_text(restored_music,name);return 0; }
 void pal3_audio_stop_music(pal3_audio_t *a) { (void)a;restored_music[0]=0; }
+int pal3_audio_play_scene_music(pal3_audio_t *a,const char *scene,const char *subscene)
+{(void)a;(void)scene;(void)subscene;return 0;}
 
 static void reset(int erase_disk)
 {
@@ -168,6 +203,89 @@ static void make_legacy(unsigned version)
     s->payload_crc32=pal3_save_crc32(&s->payload,sizeof s->payload);
     memcpy(disk,&f,sizeof f);disk_size=sizeof f;exists=1;
 }
+static int path_index(const char *path)
+{
+    unsigned i;
+    for(i=0u;i<path_count;++i)if(text_equal(path,path_files[i].path))return (int)i;
+    return -1;
+}
+
+static int test_save_paths(void)
+{
+    static u16 pixels[PAL3_SAVE_PREVIEW_WIDTH*PAL3_SAVE_PREVIEW_HEIGHT];
+    pal3_save_preview_t preview;
+    unsigned old_size,old_preview_size;
+    unsigned char old_preview[sizeof(preview)];
+    int s,p,latest;
+    u32 old_stamp,new_stamp;
+    char path[PAL3_SAVE_PATH_CAPACITY];
+    path_mode=1;path_count=0;active_path=-1;resource_drive='A';
+    reset(1);refresh_result=0;game.money=111u;
+    CHECK(pal3_save_write_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK);
+    CHECK(pal3_save_preview_write(0,pixels,&game));
+    s=path_index("A:\\PAL3\\PAL3S000.DAT");p=path_index("A:\\PAL3\\PAL3P000.DAT");
+    latest=path_index(PAL3_SAVE_PATH);CHECK(s>=0 && p>=0 && latest>=0);
+    /* An old installation has the same file contents in the root. */
+    copy_text(path_files[s].path,"A:\\PAL3S000.DAT");
+    copy_text(path_files[p].path,"A:\\PAL3P000.DAT");
+    copy_text(path_files[latest].path,"A:\\PAL3SAVE.DAT");
+    old_size=path_files[s].size;memcpy(snapshot,path_files[s].bytes,old_size);
+    old_preview_size=path_files[p].size;memcpy(old_preview,path_files[p].bytes,old_preview_size);
+    CHECK(pal3_save_slot_exists(0));
+    CHECK(pal3_save_slot_fingerprint(0,&old_stamp));
+    CHECK(pal3_save_preview_read(0,&preview) && preview.money==111u);
+    CHECK(pal3_save_slot_preview_path(0,0,path) && text_equal(path,"A:\\PAL3P000.DAT"));
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==111u);
+    reset(0);CHECK(pal3_save_read(&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==111u);
+
+    /* Reading never migrates or rewrites a file. A subsequent save writes
+     * both the chosen slot and the latest entry only in the data directory. */
+    game.money=222u;game.player.world_x_q16+=65536;
+    CHECK(pal3_save_write_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK);
+    CHECK(pal3_save_preview_write(0,pixels,&game));
+    CHECK(pal3_save_slot_fingerprint(0,&new_stamp) && new_stamp!=old_stamp);
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==222u);
+    CHECK(pal3_save_preview_read(0,&preview) && preview.money==222u);
+    CHECK(pal3_save_slot_preview_path(0,0,path) && text_equal(path,"A:\\PAL3\\PAL3P000.DAT"));
+    CHECK(path_files[s].size==old_size && !memcmp(snapshot,path_files[s].bytes,old_size));
+    CHECK(path_files[p].size==old_preview_size && !memcmp(old_preview,path_files[p].bytes,old_preview_size));
+    CHECK(path_files[latest].size==old_size && !memcmp(snapshot,path_files[latest].bytes,old_size));
+
+    /* All numbered legacy slots are supported, not just the old latest slot. */
+    path_files[path_count]=path_files[s];copy_text(path_files[path_count++].path,"A:\\PAL3S019.DAT");
+    CHECK(pal3_save_slot_exists(19));
+    reset(0);CHECK(pal3_save_read_slot(19,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==111u);
+    /* Existing corrupt new files must not silently load an older root save. */
+    s=path_index("A:\\PAL3\\PAL3S000.DAT");CHECK(s>=0);
+    memset(path_files[s].bytes,0,path_files[s].size);
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_ERR_EMPTY);
+    CHECK(!pal3_save_preview_read(0,&preview));
+
+    /* A B-drive resource installation writes to B; root A stays readable. */
+    resource_drive='B';game.money=333u;
+    CHECK(pal3_save_write_slot(3,&assets,&game,&vm,&audio)==PAL3_SAVE_OK);
+    CHECK(path_index("B:\\PAL3\\PAL3S003.DAT")>=0 && path_index("B:\\PAL3\\PAL3SAVE.DAT")>=0);
+    CHECK(pal3_save_preview_write(3,pixels,&game));
+    CHECK(pal3_save_preview_read(3,&preview) && preview.money==333u);
+    CHECK(pal3_save_slot_preview_path(3,0,path) && text_equal(path,"B:\\PAL3\\PAL3P003.DAT"));
+    reset(0);CHECK(pal3_save_read_slot(3,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==333u);
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==111u);
+    CHECK(pal3_save_preview_read(0,&preview) && preview.money==111u);
+    CHECK(pal3_save_slot_preview_path(19,1,path) && text_equal(path,"B:\\PAL3\\PAL3P019.DAT"));
+    deny_path_writes=1;
+    CHECK(pal3_save_write_slot(5,&assets,&game,&vm,&audio)==PAL3_SAVE_ERR_OPEN);
+    CHECK(path_index("A:\\PAL3S005.DAT")==-1 && path_index("B:\\PAL3\\PAL3S005.DAT")==-1);
+    deny_path_writes=0;
+    /* Legacy PAL3SAVE is still the fallback for UI slot zero. */
+    copy_text(path_files[path_index("A:\\PAL3S000.DAT")].path,"unused");
+    CHECK(pal3_save_slot_exists(0));
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==333u);
+    copy_text(path_files[path_index("B:\\PAL3\\PAL3SAVE.DAT")].path,"unused2");
+    reset(0);CHECK(pal3_save_read_slot(0,&assets,&game,&vm,&audio)==PAL3_SAVE_OK && game.money==111u);
+    CHECK(active_path==-1 && !g_save_slot_path[0]);
+    return 0;
+}
+
 int main(void)
 {
     unsigned version,i,old_size;
@@ -392,6 +510,7 @@ int main(void)
     CHECK(pal3_save_write(&assets,&game,&vm,&audio)==PAL3_SAVE_OK);
     CHECK(disk_size==41936);
     reset(0);CHECK(pal3_save_read(&assets,&game,&vm,&audio)==PAL3_SAVE_OK);
+    CHECK(test_save_paths()==0);
     printf("save switch checks=%u\n",checks);return 0;
 }
 

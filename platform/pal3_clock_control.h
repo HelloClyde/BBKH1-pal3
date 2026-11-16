@@ -21,6 +21,7 @@ void h1_clock_observe(void);
 /* Application lifecycle: quiesce native PCM and restore at most once. */
 int h1pal3_clock_start(void);
 int h1pal3_clock_stop(void);
+unsigned h1pal3_clock_requested_mhz(void);
 #ifdef __cplusplus
 }
 #endif

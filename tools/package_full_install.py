@@ -12,8 +12,12 @@ DATA='应用/数据/游戏/PAL3/'
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ('bda','resources','inventory','hardware-proof','output-dir'):
+    for name in ('bda','resources','inventory','output-dir'):
         p.add_argument('--'+name,type=Path,required=True)
+    proof_args=p.add_mutually_exclusive_group(required=True)
+    proof_args.add_argument('--hardware-proof',type=Path)
+    proof_args.add_argument('--verification-proof',type=Path,
+        help='Exact-build host/model verification; records hardware verification as false')
     p.add_argument('--name')
     a=p.parse_args();bda=a.bda.resolve();resources=a.resources.resolve();out=a.output_dir.resolve()
     assert not out.is_relative_to(resources),'Output must be outside the resource tree'
@@ -25,8 +29,18 @@ def main():
     assert meta['defines']==json.loads((ROOT/'build-profile.json').read_text())['defines']
     assert meta['sdk_commit']==json.loads((ROOT/'sdk.lock.json').read_text())['commit']
     for name,value in {**meta['sources'],**meta['headers']}.items():assert sha(ROOT/name)==value,name
-    proof=json.loads(a.hardware_proof.read_text(encoding='utf8'))
-    assert proof['complete'] and proof['bda_sha256']==digest
+    proof_path=a.hardware_proof or a.verification_proof
+    proof=json.loads(proof_path.read_text(encoding='utf8'))
+    hardware_verified=bool(a.hardware_proof)
+    if hardware_verified:
+        assert proof['complete'] and proof['bda_sha256']==digest
+    else:
+        assert proof['ok'] and proof['sha256']==digest and proof['source_hashes_match']
+        assert proof['hardware_verified'] is False
+        assert proof['models'] and all(case['ok'] for case in proof['models'].values())
+        tests=proof['host_tests']
+        assert tests['passed']>0 and tests['passed']+tests['skipped']==tests['total']
+    validation_scope='已完成本构建真机验证。' if hardware_verified else '已完成主机及电脑模型验证；本构建尚未进行真机验证。'
     sys.path.insert(0,str(ROOT/'sdk'))
     from h1_bda.validate import validate_bda
     assert validate_bda(bda)['ok']
@@ -64,8 +78,13 @@ def main():
         f'完整资源（含 LOD）占用：{total:,} 字节，约 {total/1048576:.1f} MiB。\n'
         '资源也可整套放在 A 盘同一路径，前提是空间足够。\n'
         '程序优先使用 B 盘有清单的整套资源；切回 A 时请处理 B 盘的旧清单。\n'
-        '升级时保留 A 盘根目录的 PAL3S*.DAT、PAL3P*.DAT、PAL3CFG.DAT。\n'
+        '新存档和缩略图写入当前资源盘的数据目录；旧 A 盘根目录存档仍可读取。\n'
+        '升级时保留数据目录与旧根目录的 PAL3S*.DAT、PAL3P*.DAT、PAL3SAVE.DAT，\n'
+        '以及数据目录中的 PAL3CFG.DAT 和已有的 A 根目录旧配置。\n'
+        '配置优先读写当前资源盘数据目录，旧根目录只读兼容画质/音量等设置。\n'
+        'CPU超频默认关闭；开启后无法启动时删除数据目录内 PAL3CFG.DAT 即可关闭超频。\n'
         '本包不含个人存档和配置。\n\n'
+        f'程序验证范围：{validation_scope}\n\n'
         '操作：W/S/A/D 移动；方向键调整镜头；触摸地面寻路；M 打开菜单；\n'
         'Enter/Z/空格确认；Esc/X 取消；机身返回键退出应用。\n'
         '源码及构建说明：https://github.com/HelloClyde/BBKH1-pal3\n'
@@ -74,7 +93,10 @@ def main():
     manifest=out/'installation-manifest.json'
     manifest.write_text(json.dumps(dict(program_sha256=digest,program_bytes=bda.stat().st_size,
         sdk_commit=meta['sdk_commit'],build_metadata_sha256=sha(metadata),
-        hardware_bda_verified=True,hardware_proof_sha256=sha(a.hardware_proof),
+        hardware_bda_verified=hardware_verified,
+        hardware_proof_sha256=sha(proof_path) if hardware_verified else None,
+        verification_proof_sha256=sha(proof_path),
+        verification_scope='hardware' if hardware_verified else 'host-and-model',
         resources_bytes=total,resource_files=len(actual),includes_actor_lod=True,
         includes_user_saves=False,resource_inventory_sha256=sha(a.inventory),
         files=[dict(path=name,size=file.stat().st_size,sha256=sha(file)) for file,name in entries]),

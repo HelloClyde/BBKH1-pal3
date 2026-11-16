@@ -45,4 +45,16 @@ void pal3_log_text(const char *text);
 void pal3_log_u32(const char *label, u32 value);
 void pal3_log_flush(void);
 
+/* Explicit diagnostic builds persist startup milestones before risky calls.
+ * Release builds have no extra file I/O or checkpoint strings. */
+#if defined(H1PAL3_NATIVE) && defined(PAL3_BOOT_TRACE) && PAL3_BOOT_TRACE
+static inline void pal3_boot_checkpoint(const char *text)
+{
+    pal3_log_text(text);
+    pal3_log_flush();
+}
+#else
+#define pal3_boot_checkpoint(text) ((void)0)
+#endif
+
 #endif

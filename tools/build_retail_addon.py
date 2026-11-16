@@ -130,13 +130,19 @@ class Builder:
                 raw=a.read(path);scn=read_scn(raw)
                 fields=[n for n in scn.nodes if n.name.startswith('+')]
                 missing=[n for n in scn.nodes if n.node_type in (17,37) and n.name.lower().endswith('.cvd')]
+                # Retail pickup names are item IDs, not filenames. E.g. the
+                # dropped wooden sword names jt11; its real POL is nested in
+                # item/jt11/. Keep the authored node ID and visibility state.
+                items=[replace(n,name=f'{n.name.lower()}/{n.name.lower()}.pol')
+                    for n in scn.nodes if n.node_type==16 and re.fullmatch(r'[A-Za-z0-9_]+',n.name)
+                    and f'item/{n.name.lower()}/{n.name.lower()}.pol' in self.archive.entries]
                 props=[replace(n,name='candle/candle.pol' if n.effect_model_type==2 else 'lamp/lamp.pol')
                     for n in fields if n.name=='+3' and n.effect_model_type in (2,4)]
-                if not fields and not missing:continue
+                if not fields and not missing and not items:continue
                 digest=hashlib.sha256(raw);triangles=[];textures=[];names=[];sectors=[];animations=[]
                 map_a=archive(scn.cpk_name);base=scn.scene_base_name.lower()
                 directory=scene_map_directory(map_a,base)
-                for nodes,objdir in ((missing,'object'),(props,'effectscn')):
+                for nodes,objdir in ((missing,'object'),(props,'effectscn'),(items,'item')):
                     if not nodes:continue
                     result=build_world_map(map_a,digest,nodes,self.archive,subscene=path[:-4],map_directory=directory,
                         map_name=base,animated_object_ids=[n.index for n in missing],include_base=False,

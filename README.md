@@ -28,9 +28,11 @@ RGB565 直接显示省去输出时的 32 位转换。该轮真机两次移动路
 
 同一新版普通 BDA 已在 H1 真机从用户提供的存档完成鉴宝、影片、花楹表情及返回永安当，确认可恢复移动并正常退出；原有存档、配置与日志已校验保留。具体范围见 [真机存档验证](docs/HARDWARE-STORY-20261031.md)。
 
-完整安装包已支持 `A/` 程序与 `B/` 完整资源的分盘布局，含 LOD 和两份表现补充包；解压后把两个文件夹内的内容分别复制到对应盘根目录。打包工具 `tools/package_full_install.py` 绑定确切 BDA、资源库存及真机校验记录，并逐个读回验证 ZIP 成员；不包含个人存档或配置。下方现有 Release 链接仍指向已发布的旧附件，新完整包不应与旧版资源混装。
+完整安装包已支持 `A/` 程序与 `B/` 完整资源的分盘布局，含 LOD 和两份表现补充包；解压后把两个文件夹内的内容分别复制到对应盘根目录。打包工具 `tools/package_full_install.py` 绑定确切 BDA、资源库存及验证记录，明确标注真机或电脑验证范围，并逐个读回验证 ZIP 成员；不包含个人存档或配置。下方现有 Release 链接仍指向已发布的旧附件，新完整包不应与旧版资源混装。
 
-从 [v0.1.0-alpha.3 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.3) 下载最新程序包，主资源包和可选 LOD 使用 [v0.1.0-alpha.2 的资源附件](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.2)。`program.zip` 解压到 A 盘根目录；`resources.zip` 整包解压到 A 或 B 盘根目录，可选 `actor-lod.zip` 解压到同一资源盘。已有完整 v0.1.0-alpha.2 资源时只需更新程序。具体目录、容量和校验见 [A/B 安装说明](docs/INSTALL_A_B.md)。下列本地构建会生成 `dist/仙剑3.bda`；CI 生成的 source-only ZIP 不含游戏数据。
+技能资源另有共享贴图与独立帧无损重排的本地候选，从 990.9 MiB 精简至 814.2 MiB；已完成解码字节对比、主机回归和完整游戏电脑模型验证，物理 H1 性能尚待验收。格式、转换工具和更新顺序见 [技能紧凑存储](docs/SKILL_STORAGE.md)。
+
+从 [v0.1.0-alpha.4 版本页面](https://github.com/HelloClyde/BBKH1-pal3/releases/tag/v0.1.0-alpha.4) 下载完整安装包或程序更新包。完整包包含当前配套资源与 LOD，展开约 814.2 MiB：将包内 `A/` 的内容复制到 A 盘根目录、`B/` 的内容复制到 B 盘根目录，不额外套一层目录。已有资源时可仅解压 `program.zip` 到程序所在盘根目录；新增音乐和技能表现需要新资源。默认关闭超频，设置及兼容规则见下文。当前程序和紧凑资源已通过主机/电脑模型验证，尚未完成本次真机验收。具体目录与校验见 [A/B 安装说明](docs/INSTALL_A_B.md)。下列本地构建会生成 `dist/仙剑3.bda`；CI 生成的 source-only ZIP 不含游戏数据。
 
 ```powershell
 git submodule update --init sdk
@@ -49,7 +51,9 @@ python sdk/scripts/extract_bda_icons.py dist/仙剑3.bda -o build/icons
 
 操作：W/S/A/D 移动，方向键旋转/俯仰镜头；室内遵循原版固定镜头预设。点击地面寻路并显示目的地；左下角司南显示方向，点击可恢复镜头。Enter/Z/空格确认，Esc/X 返回或取消，场景中仅 M 唤起菜单。游戏菜单的退出和小游戏退出返回主菜单；在主菜单离开游戏或按机身返回键退出应用。菜单和战斗可用方向键及触摸。音乐、音效默认 10%，已有配置保持用户设置。
 
-存档在 A 盘根目录：20 个 `PAL3S000.DAT`…`PAL3S019.DAT`，缩略图为相应 `PAL3P*.DAT`；配置 `PAL3CFG.DAT`。升级前保留这些文件。已修复首次保存时 H1 拒绝 EOF 外定位的问题；此前只有 5,792 字节且没有主记录的未完成档无法自动恢复进度。
+系统页提供「CPU超频」：关闭、384 MHz、408 MHz 三档，默认关闭。选择后退出到 H1 桌面、重新打开程序生效。若开启超频后无法进入程序，删除当前资源盘 `应用\数据\游戏\PAL3\PAL3CFG.DAT` 即可关闭超频，存档不受影响。新目录配置保存的档位继续生效；兼容读取根目录旧配置时，画质、方向和音量保留，超频从关闭开始。设置只需更新 BDA；配置兼容及验证范围见 [超频设置说明](docs/CPU_CLOCK_SETTINGS.md)。
+
+新存档写在当前资源盘的 `应用\数据\游戏\PAL3\`：20 个 `PAL3S000.DAT`…`PAL3S019.DAT`、相应缩略图 `PAL3P*.DAT` 和最新存档 `PAL3SAVE.DAT`。读档优先使用该目录，找不到编号存档时兼容 A 盘根目录的旧档；旧文件无需手动搬移，读取后再次保存才写入新目录。配置 `PAL3CFG.DAT` 也写在同一数据目录；新配置不存在时兼容读取 `A:\PAL3CFG.DAT`，保存设置时只写新目录。升级前保留这些文件；切换资源盘时也应保留原数据目录的存档和配置。规则与验证见 [存档目录说明](docs/SAVE_STORAGE.md)。已修复首次保存时 H1 拒绝 EOF 外定位的问题；此前只有 5,792 字节且没有主记录的未完成档无法自动恢复进度。
 
 已发布的资源采用地图存储精简及视频重编码，含 LOD 的设备端资源从约 971.9 MiB 减至 665.8 MiB。地图还原数据一致，影片保持 480×272、15 FPS；当时安装后的全部 248 个文件已核对 SHA-256。本次补充资源不改变原主包、LOD、音频或影片内容。详情见 [地图存储与加载验证](docs/DEVICE_STORAGE.md) 和 [视频体积及画质对比](docs/VIDEO_STORAGE.md)。
 
@@ -68,16 +72,16 @@ python sdk/scripts/extract_bda_icons.py dist/仙剑3.bda -o build/icons
 | 运行 | H1/Y100 V1.41、用户自己的合法游戏及配套转换资源 |
 | SDK | `sdk/` 子模块，[H1 SDK](https://github.com/MrDefinition1999/bbk-h1-bda-sdk)，固定 `067fe072477861dfc8949d7b1a55279fb92d2548`，不使用 9588 SDK 二进制 |
 | 构建 | Windows，MIPS GCC 15.2.0；下载地址与 SHA-256 在 `sdk.lock.json`，工具链不随发布包分发 |
-| Python | 本机验证 Python 3.11.5；Pillow 12.3.0、pyelftools 0.33，锁定于 requirements.txt |
+| Python | 本机验证 Python 3.11.5；Pillow 12.3.0、pyelftools 0.33、LZ4 4.4.5，锁定于 requirements.txt |
 | 素材生成 | 用户正版 Steam PAL3、外部 LZO2；读取 CPK 用 DLL，可通过 `--lzo` 指定，不打包 DLL |
 | 可选转换 | FFmpeg/x264、NumPy，仅部分资源转换工具使用，不链接进 BDA |
-| 验证 | 本机 GCC 16.1.0 的 4 个存档测试；完整 MIPS 模型另需 Unicorn 2.1.4、Capstone 5.0.9 及用户转换资源 |
+| 验证 | 主机 GCC，执行不依赖商业资源的回归；完整 MIPS 模型另需 Unicorn 2.1.4、Capstone 5.0.9 及用户转换资源 |
 
 ### 无商业数据的 CI
 
 ```powershell
 python tools/build.py --ci-fixtures --no-dist --output-dir build/ci-probe
-python -m unittest discover -s tests -p 'test_save_*.py' -v
+python -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
 `--ci-fixtures` 用透明像素和空描述检查完整引擎编译；默认构建使用本地生成的原版 UI，缺少输入时会报错。main、PR、手动构建及标签工作流执行源码检查并生成 source-only ZIP。运行游戏请下载程序包和配套资源。详细验证范围见 [验证记录](docs/VALIDATION.md)。

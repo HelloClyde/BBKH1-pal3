@@ -10973,6 +10973,7 @@ static void pal3_combat_feedback_begin(
     combat->event_source_index = source_index;
     combat->event_sound = PAL3_COMBAT_RESULT_SOUND_NONE;
     combat->event_effect_ticks = 0u;
+    combat->skill_visual_pending = 0u;
     combat->event_effect_age = 0u;
     combat->event_ally_target_mask = 0u;
     combat->event_enemy_target_mask = 0u;
@@ -14899,6 +14900,14 @@ void pal3_game_combat_update(
         pal3_combat_tick_motion(&combat->allies[index]);
     for (index = 0u; index < combat->enemy_count; ++index)
         pal3_combat_tick_motion(&combat->enemies[index]);
+    /* A full retail skill occupies the battle stage until its last frame.
+     * Advancing ATB here replaced the global event with the next action and
+     * cut most particle animations off after only a few displayed frames. */
+    if (combat->skill_visual_pending) {
+        if (combat->event_effect_ticks != 0u)
+            return;
+        combat->skill_visual_pending = 0u;
+    }
     if(combat->phase==PAL3_COMBAT_PHASE_SKILL_ENEMY_TARGET || combat->phase==PAL3_COMBAT_PHASE_ITEM_ENEMY_TARGET){
         int item=combat->phase==PAL3_COMBAT_PHASE_ITEM_ENEMY_TARGET;
         if(input->pressed&PAL3_ACTION_CANCEL){combat->phase=item?PAL3_COMBAT_PHASE_ITEM_SELECT:PAL3_COMBAT_PHASE_SKILL_SELECT;return;}

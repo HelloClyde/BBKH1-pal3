@@ -56,9 +56,20 @@ def read_retail_database(data: bytes) -> FlexEffectDatabase:
     if len(data) != EFFECT_DATABASE_SIZE:
         raise ValueError("invalid decoded FlexEffect database length")
     objects, corrupt, seen = [], [], set()
+    retail_layout = hashlib.sha256(data).hexdigest() == RETAIL_DATABASE_SHA256
     for index in range(EFFECT_OBJECT_TYPE_COUNT):
         offset = index * EFFECT_OBJECT_TYPE_SIZE
         effect = _read_object_type(data, index)
+        if effect is None and retail_layout and data[offset + 212] == 1:
+            # The retail quad Configure (4d10bc) copies these BOOL bytes;
+            # Draw (4d1325) tests nonzero, including editor garbage 0xcc.
+            # Normalize metadata only; offline execution keeps the raw bytes.
+            record = bytearray(data[offset:offset + EFFECT_OBJECT_TYPE_SIZE])
+            record[213:216] = bytes(bool(v) for v in record[213:216])
+            parsed = _read_object_type(record, 0)
+            if parsed is not None:
+                from dataclasses import replace
+                effect = replace(parsed, index=index)
         if effect is None and data[offset + 212] == 1:
             values = _TYPE_PREFIX.unpack_from(data, offset)
             # CEffAction/Camera/Time constructors do not read texture/quad params.
