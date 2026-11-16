@@ -80,13 +80,15 @@ int main(void) {
     CHECK(pal3_resource_bundle_open("A:\\PAL3\\scene\\test.p3s",'A',&size)==-1 && live==0);
     prepare();short_reads=1;truncate_at=80;
     CHECK(pal3_resource_bundle_open("A:\\PAL3\\scene\\test.p3s",'A',&size)==-1 && live==0);
-    prepare(); CHECK(pal3_asset_open_file("A:\\PAL3\\movie\\pal3op.p3v")==-1 && b_drive_opens==1);
+    prepare(); CHECK(pal3_asset_open_file("A:\\PAL3\\movie\\pal3op.p3v")==-1 && b_drive_opens==2);
     prepare(); { pal3_asset_result_t result;u8 shared;
         CHECK(pal3_resource_pack_open("A:\\PAL3\\scene\\test.p3s",&size,&result,&shared)==1);
-        CHECK(result==PAL3_ASSET_OK && shared && b_drive_opens==1 && last_drive=='A');
+        CHECK(result==PAL3_ASSET_OK && shared && b_drive_opens==2 && last_drive=='A');
         before_reads=reads;before_seeks=seeks;
         CHECK(pal3_resource_pack_open("A:\\PAL3\\scene\\test.p3s",&size,&result,&shared)==1);
-        CHECK(reads==before_reads && seeks==before_seeks+1 && opens==3);
+        /* Missing manifest and loose member each try original + uppercase;
+           the validated bundle is then reused without any further opens. */
+        CHECK(reads==before_reads && seeks==before_seeks+1 && opens==5);
     }
     pal3_resource_bundle_cache_close_all();CHECK(live==0);
     /* SD installation wins when both drives contain a game. All subsequent
@@ -111,6 +113,6 @@ int main(void) {
     }
     prepare();a_movie=1;
     CHECK(pal3_asset_resource_drive()=='A');
-    CHECK(pal3_asset_open_file("A:\\PAL3\\movie\\pal3op.p3v")==3 && last_drive=='A' && b_drive_opens==1);
+    CHECK(pal3_asset_open_file("A:\\PAL3\\movie\\pal3op.p3v")==3 && last_drive=='A' && b_drive_opens==2);
     printf("bundle index checks=%u\n",checks); return 0;
 }

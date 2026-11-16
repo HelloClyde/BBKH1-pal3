@@ -25,7 +25,8 @@ int bda_fs_fopen_raw(const char *path,const char *mode){
     char name[1024];const char *relative=strstr(path,"PAL3\\");
     if(!relative)return -1;
     relative+=5;
-    if(missing && (strstr(relative,"PAL3LOD.PAK") || strstr(relative,"lod1\\") || strstr(relative,"lod2\\")))return -1;
+    if(missing && (strstr(relative,"PAL3LOD.PAK") || strstr(relative,"lod1\\") || strstr(relative,"lod2\\") ||
+                   strstr(relative,"LOD1\\") || strstr(relative,"LOD2\\")))return -1;
     snprintf(name,sizeof(name),"%s/%s",root,relative);
     for(char *p=name;*p;++p)if(*p=='\\')*p='/';
     for(int i=1;i<16;++i)if(!files[i]){files[i]=fopen(name,mode);return files[i]?i:-1;}
