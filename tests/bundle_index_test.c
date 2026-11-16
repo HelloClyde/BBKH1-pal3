@@ -13,6 +13,7 @@ static unsigned char data[65536];
 #define CHECK(c) do { ++checks; if (!(c)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#c); return 1; } } while (0)
 void *bda_memset(void *p,int v,bda_size_t n) { return memset(p,v,n); }
 void *bda_memcpy(void *p,const void *q,bda_size_t n) { return memcpy(p,q,n); }
+void pal3_log_u32(const char *label,u32 value) { (void)label; (void)value; }
 void *pal3_memory_alloc(u32 n) { void *p=fail_allocation?0:malloc(n); if(p)++live; return p; }
 void pal3_memory_free(void *p) { if(p){--live;free(p);} }
 int bda_fs_file_is_valid(int f) { return f>=1 && f<=3; }

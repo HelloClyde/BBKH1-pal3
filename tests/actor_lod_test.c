@@ -14,6 +14,7 @@ int fixture_lod_texel_checks(void);
 #define CHECK(c) do{++checks;if(!(c)){fprintf(stderr,"LOD line %d: %s\n",__LINE__,#c);exit(1);}}while(0)
 void *bda_memset(void *p,int c,bda_size_t n){return memset(p,c,n);}
 void *bda_memcpy(void *p,const void *s,bda_size_t n){return memcpy(p,s,n);}
+void pal3_log_u32(const char *label,u32 value){(void)label;(void)value;}
 void *pal3_memory_alloc(u32 n){
     if(fail_after && !--fail_after)return 0;
     u32 *p=malloc(n+8u);CHECK(p);p[0]=n;live+=n;++allocations;return p+2;
