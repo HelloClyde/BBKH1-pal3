@@ -3268,6 +3268,66 @@ static void pal3_draw_combo_weapon(
     }
 }
 
+static int pal3_combat_skill_actor(pal3_asset_bundle_t *assets,const pal3_game_t *game,
+    u32 side,u32 index,pal3_combo_actor_pose_t *pose,int load)
+{
+    const pal3_combat_t *c=&game->combat;
+    const pal3_combatant_t *actor;
+    const pal3_combat_effect_disk_t *effect;
+    static const u16 roles[5]={101u,104u,106u,107u,102u};
+    u32 role=10u;
+    if(c->event_kind==PAL3_COMBAT_EVENT_ALLY_COMBO || !c->event_effect_ticks)return 0;
+    if(side) {
+        if(!c->event_source_side || c->event_source_index!=index || index>=c->enemy_count)return 0;
+        actor=c->enemies+index;
+    } else {
+        if(index>=c->ally_count)return 0;
+        actor=c->allies+index;
+        for(role=0u;role<5u && roles[role]!=actor->actor_id;++role){}
+        if(role==5u)return 0;
+    }
+    effect=pal3_asset_find_combat_effect(assets,c->event_id);if(!effect)return 0;
+    for(u32 slot=0;slot<2u;++slot) {
+        u32 wait=((u32)effect->wait_q4[slot]*30u+8u)/16u;
+        pal3_skill_actor_sample_t row;
+        if(!effect->effect_ids[slot] || effect->effect_ids[slot]==0xffffu || c->event_effect_age<wait)continue;
+        if(pal3_skill_actor_sample(slot,c->event_effect_age-wait,role,actor->slot+1u,&row)!=1)continue;
+        int native=pal3_skill_actor_native_frame(slot,actor->model_actor_id,&row);
+        /* The original GotoAction leaves the current clip in place when the
+         * installed enemy model has no such authored action (e.g. B27/Z05). */
+        if(side && native==0)return 0;
+        if(native<0)return -1;
+        /* Preparing equipment may evict/move an actor cache entry. Complete
+         * every load before borrowing the body pointer for this pose. */
+        if(load && !side && pal3_skill_actor_weapon(slot,c->event_effect_age-wait,role,actor->slot+1u))
+            for(u32 member=0;member<PAL3_PARTY_MEMBER_CAPACITY;++member)
+                if(game->party_members[member].actor_id==actor->actor_id &&
+                   pal3_combo_weapon_prepare(assets,game->party_members[member].equipment_item_ids[PAL3_EQUIPMENT_WEAPON])<0)return -1;
+        char name[8],reverse[5];u32 n=row.action,digits=0,at=1;
+        name[0]='Z';do {reverse[digits++]=(char)('0'+n%10u);n/=10u;}while(n);
+        if(digits==1u)name[at++]='0';
+        while(digits)name[at++]=reverse[--digits];
+        name[at]=0;
+        if(load && !pal3_asset_find_actor_clip(assets,actor->model_actor_id,name) &&
+           pal3_asset_bundle_load_actor_clip(assets,actor->model_actor_id,name)!=PAL3_ASSET_OK)return -1;
+        const pal3_actor_asset_t *clip=pal3_asset_find_actor_clip(assets,actor->model_actor_id,name);
+        if(!clip || !clip->info || !clip->info->frame_count)return -1;
+        bda_memset(pose,0,sizeof(*pose));pose->actor=clip;pose->action=row.action;
+        pose->x_q16=row.x_q16;pose->y_q16=row.y_q16;pose->z_q16=row.z_q16;
+        pose->frame=row.frame;pose->next_frame=row.next_frame;pose->frame_fraction_q16=row.fraction_q16;
+        pose->clip_seconds_q16=row.clip_seconds_q16;
+        pose->weapon_matrices=pal3_skill_actor_weapon(slot,c->event_effect_age-wait,role,actor->slot+1u);
+        if(side) {
+            pose->x_q16+=actor->world_x_q16;pose->y_q16+=(s32)actor->world_y*65536;pose->z_q16+=actor->world_z_q16;
+        }
+        if(pose->frame>=clip->info->frame_count || pose->next_frame>=clip->info->frame_count)return -1;
+        pose->facing_x_q15=row.facing_x_q15;pose->facing_z_q15=row.facing_z_q15;pose->alpha=row.alpha;
+        pose->left_weapon=(row.flags&2u)!=0;pose->right_weapon=(row.flags&4u)!=0;
+        return 1;
+    }
+    return 0;
+}
+
 static void pal3_draw_combat_actors(
     pal3_renderer_t *renderer,
     const pal3_asset_bundle_t *assets,
@@ -3281,6 +3341,14 @@ static void pal3_draw_combat_actors(
         const pal3_combatant_t *ally = &combat->allies[index];
         const pal3_actor_asset_t *actor;
         pal3_combo_actor_pose_t pose;
+        if(pal3_combat_skill_actor((pal3_asset_bundle_t *)assets,game,0u,index,&pose,0)==1) {
+            pal3_actor_asset_t mesh;pal3_actor_info_t info;
+            if(pal3_combo_actor_mesh(&pose,&mesh,&info,combo_vertices,PAL3_COMBO_ACTOR_MAX_VERTICES)==1)
+                pal3_draw_actor(renderer,assets->scene.info,&mesh,0,game,pose.x_q16,pose.z_q16,
+                    (s16)(pose.y_q16/65536),pose.facing_x_q15,pose.facing_z_q15,256u,0u,pose.alpha);
+            pal3_draw_combo_weapon(renderer,assets,game,ally,&pose);
+            continue;
+        }
         if (combat->combo_pending == 1u &&
             combat->event_kind == PAL3_COMBAT_EVENT_ALLY_COMBO &&
             pal3_combo_actor_sample(assets, combat->event_id,
@@ -3320,6 +3388,14 @@ static void pal3_draw_combat_actors(
         const pal3_combatant_t *enemy = &combat->enemies[index];
         const pal3_actor_asset_t *actor;
         u8 alpha = 255u;
+        pal3_combo_actor_pose_t skill_pose;
+        if(pal3_combat_skill_actor((pal3_asset_bundle_t *)assets,game,1u,index,&skill_pose,0)==1) {
+            pal3_actor_asset_t mesh;pal3_actor_info_t info;
+            if(pal3_combo_actor_mesh(&skill_pose,&mesh,&info,combo_vertices,PAL3_COMBO_ACTOR_MAX_VERTICES)==1)
+                pal3_draw_actor(renderer,assets->scene.info,&mesh,0,game,skill_pose.x_q16,skill_pose.z_q16,
+                    (s16)(skill_pose.y_q16/65536),skill_pose.facing_x_q15,skill_pose.facing_z_q15,256u,0u,skill_pose.alpha);
+            continue;
+        }
         if (enemy->escaped)
             continue;
         if (!enemy->alive) {
@@ -3930,11 +4006,13 @@ void pal3_renderer_prepare_combat_effects(pal3_renderer_t *renderer,
 {
     const pal3_combat_effect_disk_t *effect;
     pal3_combat_t *combat;
+    pal3_combo_camera_pose_t camera_pose;
+    int camera_active=0;
     if(!renderer || !assets || !game || !game->combat.active)return;
     combat=&game->combat;
-    if(!combat->event_effect_ticks || combat->event_kind==PAL3_COMBAT_EVENT_ALLY_COMBO)return;
+    if(!combat->event_effect_ticks || combat->event_kind==PAL3_COMBAT_EVENT_ALLY_COMBO)goto restore_camera;
     effect=pal3_asset_find_combat_effect(assets,combat->event_id);
-    if(!effect)return;
+    if(!effect)goto restore_camera;
     for(u32 i=0;i<2u;++i) {
         if(!effect->effect_ids[i] || effect->effect_ids[i]==0xffffu)continue;
         u32 count=pal3_baked_skill_ticks(renderer,assets,i,effect->effect_ids[i]);
@@ -3942,6 +4020,43 @@ void pal3_renderer_prepare_combat_effects(pal3_renderer_t *renderer,
         u32 total=count+((u32)effect->wait_q4[i]*30u+8u)/16u;
         if(count && total>combat->event_effect_age && total-combat->event_effect_age>combat->event_effect_ticks)
             combat->event_effect_ticks=(u16)(total-combat->event_effect_age);
+        u32 wait=((u32)effect->wait_q4[i]*30u+8u)/16u;
+        if(combat->event_effect_age>=wait) {
+            const pal3_combatant_t *source=0;
+            if(combat->event_source_side && combat->event_source_index<combat->enemy_count)source=combat->enemies+combat->event_source_index;
+            if(!combat->event_source_side && combat->event_source_index<combat->ally_count)source=combat->allies+combat->event_source_index;
+            u32 target=0,mask=combat->event_source_side?combat->event_ally_target_mask:combat->event_enemy_target_mask;
+            const pal3_combatant_t *targets=combat->event_source_side?combat->allies:combat->enemies;
+            u32 target_count=combat->event_source_side?combat->ally_count:combat->enemy_count;
+            for(u32 t=0;t<target_count;++t)if(mask&(1u<<t)){target=targets[t].slot;break;}
+            if(source) {
+                int active=pal3_skill_camera_sample(i,combat->event_effect_age-wait,
+                    combat->event_source_side,source->slot,target,&camera_pose);
+                if(active>0)camera_active=active;
+            }
+        }
+    }
+    for(u32 side=0;side<2u;++side)for(u32 index=0;index<(side?combat->enemy_count:combat->ally_count);++index) {
+        pal3_combo_actor_pose_t actor;
+        if(pal3_combat_skill_actor((pal3_asset_bundle_t *)assets,game,side,index,&actor,1)<0)combat->presentation_error=1u;
+    }
+restore_camera:
+    if(camera_active) {
+        if(!combat->skill_camera_active) {pal3_camera_state_save(game,&combat->skill_camera);combat->skill_camera_active=1u;}
+        if(camera_active==2) {
+            const pal3_camera_state_t *s=&combat->skill_camera;
+            pal3_combo_camera_pose_t base={s->eye_x_q16,s->eye_y_q16,s->eye_z_q16,
+                s->right_x_q15,s->right_y_q15,s->right_z_q15,s->up_x_q15,s->up_y_q15,s->up_z_q15,
+                s->forward_x_q15,s->forward_y_q15,s->forward_z_q15};
+            if(!pal3_skill_camera_relative(&base,&camera_pose)){combat->presentation_error=1u;return;}
+        }
+        game->camera_eye_x_q16=camera_pose.eye_x_q16;game->camera_eye_y_q16=camera_pose.eye_y_q16;game->camera_eye_z_q16=camera_pose.eye_z_q16;
+        game->camera_right_x_q15=camera_pose.right_x_q15;game->camera_right_y_q15=camera_pose.right_y_q15;game->camera_right_z_q15=camera_pose.right_z_q15;
+        game->camera_up_x_q15=camera_pose.up_x_q15;game->camera_up_y_q15=camera_pose.up_y_q15;game->camera_up_z_q15=camera_pose.up_z_q15;
+        game->camera_forward_x_q15=camera_pose.forward_x_q15;game->camera_forward_y_q15=camera_pose.forward_y_q15;game->camera_forward_z_q15=camera_pose.forward_z_q15;
+        game->camera_mode=PAL3_CAMERA_SCRIPT;
+    } else if(combat->skill_camera_active) {
+        pal3_camera_state_restore(game,&combat->skill_camera);combat->skill_camera_active=0u;
     }
 }
 
@@ -6771,6 +6886,9 @@ void pal3_renderer_shutdown(pal3_renderer_t *renderer)
     pal3_movie_unbind_framebuffer(renderer->pixels);
     pal3_game_ui_release();
     pal3_combat_ui_release();
+    /* Combat preparation can allocate channels before the first render has
+     * created retail_data (including an early error/exit). */
+    pal3_skill_visual_release();
     pal3_retail_release(renderer);
     pal3_renderer_release_map_cache(renderer);
     if (renderer->actor_points)

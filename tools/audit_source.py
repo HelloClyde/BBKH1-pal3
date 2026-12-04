@@ -22,7 +22,7 @@ def audit():
         if name.startswith(('private/','build/','dist/','.tools/')):issues.append('Private/generated path: '+name)
         if suffix in BLOCKED or suffix.startswith('.p3'):issues.append('Binary/game data: '+name)
         if suffix in {'.png','.jpg','.jpeg','.webp'} and name not in SHOTS:issues.append('Unapproved picture: '+name)
-        if p.name in ('pal3_menu_font.inc','pal3_title_cloud_art.inc','pal3_field_art.inc','pal3_ski_ui_art.inc'):issues.append('Embedded private artwork: '+name)
+        if p.name in ('pal3_menu_font.inc','pal3_title_cloud_art.inc','pal3_field_art.inc','pal3_ski_ui_art.inc','pal3_sword_flight_art.inc'):issues.append('Embedded private artwork: '+name)
         if name.startswith('reference/ui-layout/'):
             for s in re.findall(r'"(?:[^"\\]|\\.)*"',p.read_text(encoding='utf-8')):
                 if s!='""':issues.append('Retail description in layout: '+name);break

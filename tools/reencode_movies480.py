@@ -50,18 +50,19 @@ def movie_crop(ffmpeg,path,width,height,log):
         return [w,h,x,y]
     return [width,height,0,0]
 
-def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256,x264_parameters=X264):
+def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256,x264_parameters=X264,*,preserve_frame=False):
     name,source,source_sha,old_frames=item;begin=time.monotonic()
     job=work/name;job.mkdir(exist_ok=True)
     target=output/'movie'/f'{name}.p3v';report=job/'verification.json'
     if report.exists() and target.exists():
         saved=json.loads(report.read_text(encoding='utf8'))
         if (saved.get('ok') and saved.get('source_sha256')==source_sha and saved.get('crf')==crf
+            and saved.get('preserve_frame',False)==preserve_frame
             and saved.get('profile_sha256')==profile_sha256 and saved.get('decoder_sha256')==decoder_sha256
             and saved.get('video_sha256')==sha(target)):
             print(f'CURRENT {name}',flush=True);return saved
     width,height=bink_dimensions(source.read_bytes())
-    crop=movie_crop(ffmpeg,source,width,height,job/'cropdetect.log')
+    crop=[width,height,0,0] if preserve_frame else movie_crop(ffmpeg,source,width,height,job/'cropdetect.log')
     filt=(f'crop={crop[0]}:{crop[1]}:{crop[2]}:{crop[3]},fps={FPS},'
           'scale=480:272:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:out_range=tv:out_color_matrix=bt601,'
           'pad=480:272:(ow-iw)/2:(oh-ih)/2,setsar=1')
@@ -94,7 +95,7 @@ def convert_one(item,ffmpeg,work,output,lib,crf,profile_sha256,decoder_sha256,x2
     body=b''.join(struct.pack('<I',len(au))+au for au in aus)
     video=MOVIE_HEADER.pack(b'P3V\0',VERSION,64,WIDTH,HEIGHT,FPS,1,len(aus),max_frame,zlib.crc32(body)&0xffffffff,0,bytes.fromhex(source_sha))+body
     write_atomic(target,video)
-    result=dict(ok=True,name=name,source_sha256=source_sha,source_dimensions=[width,height],source_crop=crop,
+    result=dict(ok=True,name=name,source_sha256=source_sha,source_dimensions=[width,height],source_crop=crop,preserve_frame=preserve_frame,
         dimensions=[WIDTH,HEIGHT],codec='H.264 constrained baseline / CAVLC / I+P / one reference / deblock off',
         preset='ultrafast',crf=crf,x264_parameters=x264_parameters,fps=FPS,frames=len(aus),old_frames=old_frames,max_access_unit_bytes=max_frame,
         video_bytes=len(video),video_sha256=hashlib.sha256(video).hexdigest(),all_frames_match_ffmpeg=True,

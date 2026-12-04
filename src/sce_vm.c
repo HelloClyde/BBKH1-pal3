@@ -94,6 +94,35 @@ u32 pal3_sce_vm_world_map_first(
     return selected - PAL3_SCE_WORLD_MAP_VISIBLE + 1u;
 }
 
+static int pal3_vm_world_map_begin(pal3_sce_vm_t *vm,
+    pal3_asset_bundle_t *assets, const pal3_game_t *game)
+{
+    const pal3_script_asset_t *script = 0;
+    pal3_asset_result_t result = pal3_asset_bundle_load_script(assets, "BIGMAP", &script);
+    if (result != PAL3_ASSET_OK || !script) return -2;
+    result = pal3_asset_bundle_load_portrait(assets, "BIGMAP");
+    if (result != PAL3_ASSET_OK) return -3;
+    vm->world_map_script = script;
+    vm->world_map_selection = (u8)pal3_world_map_nth_region(game, 0u);
+    if (vm->world_map_selection >= PAL3_WORLD_MAP_REGION_COUNT)
+        vm->world_map_selection = 0xffu;
+    vm->world_map_touch_latched = 1u;
+    vm->state = PAL3_SCE_VM_WAIT_WORLD_MAP;
+    pal3_log_u32(PAL3_LOG_SCE_WORLD_MAP "REGIONS=", pal3_game_world_map_selectable_count(game));
+    pal3_log_text(PAL3_LOG_SCE "RENDER_STATE=WORLD_MAP");
+    return 0;
+}
+
+int pal3_sce_vm_open_world_map(pal3_sce_vm_t *vm,
+    pal3_asset_bundle_t *assets, const pal3_game_t *game)
+{
+    if (!vm || !assets || !game || !game->sword_enabled ||
+        !game->sword_skill_enabled || game->combat.active ||
+        vm->state != PAL3_SCE_VM_IDLE || vm->stack_depth)
+        return -1;
+    return pal3_vm_world_map_begin(vm, assets, game);
+}
+
 u32 pal3_sce_vm_shop_item_count(
     const pal3_sce_vm_t *vm,
     const pal3_asset_bundle_t *assets,
@@ -836,6 +865,20 @@ static int pal3_vm_store_global(
     vm->globals[vm->global_count].value = value;
     ++vm->global_count;
     return 0;
+}
+
+/* Retail inn completion (PAL3 0x44b317..0x44b346) advances g_story
+ * at these two authored night stops. It is engine behavior, not SCE Let.
+ * Call only after a paid rest has actually finished its fade-out. */
+static void pal3_vm_rest_story_complete(pal3_sce_vm_t *vm)
+{
+    s32 progress = pal3_vm_get_global(vm, (s16)-32768);
+    s32 next = progress == 11101 ? 11200
+        : progress == 120301 ? 120302 : progress;
+    if (next != progress) {
+        pal3_vm_store_global(vm, (s16)-32768, next);
+        pal3_log_u32(PAL3_LOG_SCE_REST "STORY=", (u32)next);
+    }
 }
 
 static s32 pal3_vm_get_variable(
@@ -3211,38 +3254,10 @@ pal3_vm_execute(
                 return 0;
             }
             if (value == 13) {
-                pal3_asset_result_t script_result;
-                pal3_asset_result_t image_result;
-                script_result = pal3_asset_bundle_load_script(
-                    assets, "BIGMAP", &vm->world_map_script
-                );
-                image_result = pal3_asset_bundle_load_portrait(
-                    assets, "BIGMAP"
-                );
-                if (script_result != PAL3_ASSET_OK ||
-                    image_result != PAL3_ASSET_OK) {
-                    pal3_log_u32(
-                        PAL3_LOG_SCE_WORLD_MAP "SCRIPT_RESULT=",
-                        (u32)script_result
-                    );
-                    pal3_log_u32(
-                        PAL3_LOG_SCE_WORLD_MAP "IMAGE_RESULT=",
-                        (u32)image_result
-                    );
+                if (pal3_vm_world_map_begin(vm, assets, game) != 0) {
                     pal3_vm_error(vm, procedure, instruction);
                     return -1;
                 }
-                value = (s32)pal3_world_map_nth_region(game, 0u);
-                vm->world_map_selection =
-                    value < (s32)PAL3_WORLD_MAP_REGION_COUNT
-                        ? (u8)value : 0xffu;
-                vm->world_map_touch_latched = 1u;
-                vm->state = PAL3_SCE_VM_WAIT_WORLD_MAP;
-                pal3_log_u32(
-                    PAL3_LOG_SCE_WORLD_MAP "REGIONS=",
-                    pal3_game_world_map_selectable_count(game)
-                );
-                pal3_log_text(PAL3_LOG_SCE "RENDER_STATE=WORLD_MAP");
                 return 1;
             }
             pal3_log_u32(
@@ -3971,18 +3986,16 @@ pal3_vm_execute(
             return 1;
         }
         case 150u:
-            /*
-             * Q16/1301 is the sole retail use: prefetch Xue Jian's Z12
-             * strike before the timed branch, without starting the action.
-             */
-            if (pal3_script_s32(instruction->operands[0]) != 1 ||
-                pal3_asset_bundle_load_actor_clip(
-                    assets,
-                    104u,
+            /* LoadAct names a scene role, not a fixed Xue Jian model.
+             * Q01/1902 preloads role 12 (Chong Lou/103), while Q16/1301
+             * preloads role 1. Neither request starts the animation. */
+            if (pal3_game_role_preload_action(
+                    game, assets,
+                    pal3_script_s32(instruction->operands[0]),
                     pal3_script_string(
                         frame->script, instruction->operands[1]
                     )
-                ) != PAL3_ASSET_OK) {
+                ) != 0) {
                 pal3_vm_error(vm, procedure, instruction);
                 return -1;
             }
@@ -4421,6 +4434,56 @@ int pal3_sce_vm_start(pal3_sce_vm_t *vm, u32 procedure_id)
     return 0;
 }
 
+static int pal3_vm_floor_select(pal3_sce_vm_t *vm, u32 selected)
+{
+    u32 procedure_id;
+    if (!vm || selected > 1u ||
+        (!vm->floor_up_procedure_id && !vm->floor_down_procedure_id))
+        return -1;
+    procedure_id = selected == 0u ? vm->floor_up_procedure_id
+        : vm->floor_down_procedure_id;
+    vm->floor_up_procedure_id = vm->floor_down_procedure_id = 0u;
+    pal3_dialog_clear(vm);
+    vm->dialog_option_count = 0u;
+    vm->state = PAL3_SCE_VM_IDLE;
+    return procedure_id ? pal3_sce_vm_start(vm, procedure_id) : -1;
+}
+
+/* SCN type38 stores its two original SCE entry IDs in parameters0/1.
+ * Single-direction nodes go directly; middle floors offer both directions. */
+int pal3_sce_vm_open_floor(pal3_sce_vm_t *vm,
+    const pal3_asset_bundle_t *assets, const pal3_game_t *game, u16 object_id)
+{
+    const pal3_scn_node_disk_t *node = 0;
+    u32 up, down, i;
+    if (!vm || !assets || !game || vm->state != PAL3_SCE_VM_IDLE ||
+        vm->stack_depth || object_id >= PAL3_MAX_SCENE_OBJECTS ||
+        !pal3_game_object_is_active(game, object_id))
+        return -1;
+    for (i = 0u; i < assets->scene.node_count; ++i)
+        if (assets->scene.nodes[i].index == object_id) {
+            node = &assets->scene.nodes[i]; break;
+        }
+    if (!node || node->node_type != 38u ||
+        node->parameters[0] < 0 || node->parameters[1] < 0)
+        return -2;
+    up = (u32)node->parameters[0]; down = (u32)node->parameters[1];
+    if ((!up && !down) || (up && !pal3_find_procedure(vm->script, up)) ||
+        (down && !pal3_find_procedure(vm->script, down)))
+        return -3;
+    if (!up || !down)
+        return pal3_sce_vm_start(vm, up ? up : down);
+    pal3_dialog_clear(vm);
+    vm->floor_up_procedure_id = up;
+    vm->floor_down_procedure_id = down;
+    vm->dialog_option_count = 2u;
+    vm->dialog_selection_index = vm->dialog_selection_result = 0u;
+    vm->dialog_touch_latched = 1u;
+    vm->state = PAL3_SCE_VM_WAIT_SELECTION;
+    pal3_log_text(PAL3_LOG_SCE "FLOOR=CHOOSE");
+    return 0;
+}
+
 int pal3_sce_vm_play_movie(
     pal3_sce_vm_t *vm, pal3_audio_t *audio, const char *name
 )
@@ -4502,6 +4565,7 @@ pal3_sce_vm_update(
             pal3_log_u32(
                 PAL3_LOG_SCE_REST "RESTORED=", (u32)restored
             );
+            pal3_vm_rest_story_complete(vm);
             pal3_game_fade_start(game, 1, 0);
             vm->rest_phase = PAL3_REST_PHASE_FADE_IN;
             pal3_log_text(PAL3_LOG_SCE_REST "FADE=IN");
@@ -5037,6 +5101,13 @@ pal3_sce_vm_update(
         u32 first = pal3_sce_vm_selection_first(vm);
         if (!input)
             return;
+        if ((vm->floor_up_procedure_id || vm->floor_down_procedure_id) &&
+            (input->pressed & PAL3_ACTION_CANCEL)) {
+            vm->floor_up_procedure_id = vm->floor_down_procedure_id = 0u;
+            vm->dialog_option_count = 0u;
+            vm->state = PAL3_SCE_VM_IDLE;
+            return;
+        }
         if (!input->pointer_down)
             vm->dialog_touch_latched = 0u;
         if (input->pointer_down && !vm->dialog_touch_latched &&
@@ -5110,6 +5181,11 @@ pal3_sce_vm_update(
         }
         if (vm->state == PAL3_SCE_VM_WAIT_SELECTION)
             return;
+        if (vm->floor_up_procedure_id || vm->floor_down_procedure_id) {
+            if (pal3_vm_floor_select(vm, vm->dialog_selection_result) != 0)
+                pal3_vm_error(vm, 0, 0);
+            return;
+        }
     }
     if (vm->state == PAL3_SCE_VM_WAIT_CONFIRM) {
         int confirmed = input &&
@@ -5347,6 +5423,8 @@ const char *pal3_sce_vm_selection_text(
 {
     const u8 *list;
     u32 text_offset;
+    if (vm && (vm->floor_up_procedure_id || vm->floor_down_procedure_id))
+        return index == 0u ? "向上" : index == 1u ? "向下" : "";
     if (vm && vm->rest_phase == PAL3_REST_PHASE_SELECT &&
         vm->rest) {
         if (index == 0u)

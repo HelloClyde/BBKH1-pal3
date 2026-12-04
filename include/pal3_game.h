@@ -555,6 +555,8 @@ typedef struct pal3_combat {
     pal3_combat_feedback_t enemy_feedback[PAL3_COMBAT_ENEMY_CAPACITY];
     pal3_camera_state_t saved_camera;
     pal3_camera_state_t combo_camera;
+    pal3_camera_state_t skill_camera;
+    u8 skill_camera_active;
     u32 earned_experience;
     u32 earned_money;
     u32 rng_state;
@@ -564,6 +566,7 @@ typedef struct pal3_combat {
     u32 skill_option_ids[PAL3_COMBAT_SKILL_OPTION_CAPACITY];
     u32 item_option_ids[PAL3_COMBAT_ITEM_OPTION_CAPACITY];
     u32 event_id;
+    u32 event_serial;
     u16 loot_item_counts[PAL3_COMBAT_LOOT_CAPACITY];
     u16 phase_ticks;
     u16 event_ticks;
@@ -738,6 +741,7 @@ typedef struct pal3_game {
     u16 inventory_count;
     u8 compose_count;
     u8 sword_enabled;
+    /* Legacy field name: opcode138 enables retail sword flight, not combat. */
     u8 sword_skill_enabled;
     pal3_sword_state_t sword;
     u8 justice_book_enabled;
@@ -812,6 +816,7 @@ typedef struct pal3_game {
     u8 touch_destination_active;
     u32 combat_overview_roster;
     u8 camera_default_option;
+    u16 pending_floor; /* Authored type38 cross-floor object +1. */
 } pal3_game_t;
 
 extern const s16 g_pal3_sine_q15[16];
@@ -1028,6 +1033,10 @@ int pal3_game_role_face_role(
 );
 int pal3_game_role_turn_face(
     pal3_game_t *game, s32 role_id, s32 degrees
+);
+int pal3_game_role_preload_action(
+    pal3_game_t *game, pal3_asset_bundle_t *assets,
+    s32 role_id, const char *action
 );
 int pal3_game_role_action_start(
     pal3_game_t *game,
@@ -1360,5 +1369,7 @@ u32 pal3_game_animation_frame(
     const pal3_game_t *game, u32 actor_frame_count
 );
 s32 pal3_div_s64_s32(long long numerator, s32 denominator);
+void pal3_camera_state_save(const pal3_game_t *game,pal3_camera_state_t *state);
+void pal3_camera_state_restore(pal3_game_t *game,const pal3_camera_state_t *state);
 
 #endif

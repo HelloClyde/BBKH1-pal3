@@ -185,6 +185,7 @@ int pal3_combo_actor_sample(const pal3_asset_bundle_t *assets, u16 combo_id,
      * not loop while an Action task owns the actor. */
     if (frame >= actor->info->frame_count) frame = actor->info->frame_count - 1u;
     pose->actor = actor;
+    pose->weapon_matrices=0;
     pose->x_q16 = row->x_q16; pose->y_q16 = row->y_q16; pose->z_q16 = row->z_q16;
     pose->facing_x_q15 = row->facing_x_q15; pose->facing_z_q15 = row->facing_z_q15;
     pose->clip_seconds_q16 = row->clip_seconds_q16;

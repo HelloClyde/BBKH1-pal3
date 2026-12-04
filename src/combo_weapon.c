@@ -93,6 +93,7 @@ int pal3_combo_weapon_mesh(const pal3_asset_bundle_t *assets,
     pal3_vec3_disk_t *vertices,u32 capacity)
 {
     const pal3_combo_bone_disk_t *row;
+    const s32 *matrix;
     const pal3_actor_asset_t *source;
     u32 index,axis;
     u16 model;
@@ -101,8 +102,12 @@ int pal3_combo_weapon_mesh(const pal3_asset_bundle_t *assets,
     if (!(hand ? pose->left_weapon : pose->right_weapon)) return 0;
     model=pal3_combo_weapon_model(assets,item_id);
     if (!model) return 0;
-    result=pal3_combo_weapon_bone(assets,pose,actor_id,hand,&row);
-    if (result<=0) return result;
+    if(pose->weapon_matrices)matrix=pose->weapon_matrices+hand*12u;
+    else {
+        result=pal3_combo_weapon_bone(assets,pose,actor_id,hand,&row);
+        if (result<=0) return result;
+        matrix=row->matrix;
+    }
     source=pal3_asset_find_actor_clip(assets,model,"W");
     if (!source || !source->info || !source->frames || !source->info->vertex_count ||
         source->info->vertex_count>capacity) return -1;
@@ -110,9 +115,9 @@ int pal3_combo_weapon_mesh(const pal3_asset_bundle_t *assets,
         const pal3_vec3_disk_t *v=source->frames+index;
         s16 result[3];
         for (axis=0u;axis<3u;++axis) {
-            long long value=(long long)v->x*row->matrix[axis]+
-                (long long)v->y*row->matrix[3u+axis]+
-                (long long)v->z*row->matrix[6u+axis]+row->matrix[9u+axis];
+            long long value=(long long)v->x*matrix[axis]+
+                (long long)v->y*matrix[3u+axis]+
+                (long long)v->z*matrix[6u+axis]+matrix[9u+axis];
             value/=65536;
             /* Match read_mv3's basis; the actor renderer reverses X/Z. */
             if (axis!=1u) value=-value;

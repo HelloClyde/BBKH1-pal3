@@ -29,7 +29,8 @@ typedef enum pal3_menu_command {
     PAL3_MENU_COMMAND_ITEMS = 10,
     PAL3_MENU_COMMAND_USE_ITEM = 11,
     PAL3_MENU_COMMAND_EDGE_AA = 12,
-    PAL3_MENU_COMMAND_BILINEAR = 13
+    PAL3_MENU_COMMAND_BILINEAR = 13,
+    PAL3_MENU_COMMAND_WORLD_MAP = 14
 } pal3_menu_command_t;
 
 typedef enum pal3_menu_mode {

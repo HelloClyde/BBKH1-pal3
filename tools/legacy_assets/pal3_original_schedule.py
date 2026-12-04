@@ -38,9 +38,10 @@ class OriginalGroupSchedule:
         c.write(0x51308f,b'\x5e\xc2\x08\x00')
         c.intercept(0x513600,self._speed)
         stage=c.alloc(0x80);c.put_u32(self.frame+0x14,stage)
+        self.stage=stage
         c.put_u32(stage+0x10,c.alloc(0x69010))
-        for slot in range(5):c.put_u32(stage+0x18+slot*4,c.alloc(0x1a10))
-        for address,cleanup in ((0x50ac50,8),(0x50aa60,4),(0x50ab10,8),(0x505770,4),(0x505800,0)):
+        for slot in range(11):c.put_u32(stage+0x18+slot*4,c.alloc(0x1a10))
+        for address,cleanup in ((0x50ac50,8),(0x50acf0,4),(0x50aa60,4),(0x50ab10,8),(0x505770,4),(0x505800,0)):
             c.patch_return(address,cleanup)
         one=c.alloc(4);c.put_f32(one,1.)
         c.write(0x50aae0,b'\xd9\x05'+struct.pack('<I',one)+b'\xc3')
@@ -131,7 +132,7 @@ class OriginalGroupSchedule:
         c.put_u32(self.frame+0x6c,c.stack_arg(0))
         c.return_from_hook(0,4)
 
-    def run_clock(self,combo,duration,after_frame=None,*,root_group=None):
+    def run_clock(self,combo,duration,after_frame=None,*,root_group=None,before_frame=None):
         c=self.cpu
         c.call(0x4ce340,self.manager,[COMBO_ROOTS[combo] if root_group is None else root_group,0.,0.,0.,1])
         rows=[]
@@ -140,6 +141,7 @@ class OriginalGroupSchedule:
             if tick:c.call(0x513060,self.frame,struct.unpack('<2I',struct.pack('<d',1./30)))
             self.seconds=c.f32(self.frame+0x50)
             self.visual.sounds=[]
+            if before_frame is not None:before_frame(self)
             c.call(0x4cdb70,self.manager,[float(self.seconds)],instruction_limit=self.instruction_limit)
             for obj,record in self.by_object.items():
                 if c.read(obj+8,1)==b'\x01' and 'ended_tick' not in record:

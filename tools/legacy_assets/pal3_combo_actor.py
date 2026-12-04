@@ -45,25 +45,29 @@ class OriginalActionSampler:
     All 153 shipped combo tasks have modify_last false, so no model-frame
     completion emulation is necessary. Authored task times are sampled at 30 Hz.
     """
-    def __init__(self, combo, initial_positions, runtime_image, gbengine_dll):
+    def __init__(self, combo, initial_positions, runtime_image, gbengine_dll,*,
+                 cpu=None,stage=None,actor_ids=ACTOR_IDS,native_durations=None):
         from pal3_original_effect_cpu import OriginalEffectCPU
         from unicorn.x86_const import UC_X86_REG_ECX
-        self.cpu = cpu = OriginalEffectCPU(Path(runtime_image), Path(gbengine_dll))
+        self.cpu = cpu = cpu or OriginalEffectCPU(Path(runtime_image), Path(gbengine_dll))
+        self.actor_ids=tuple(actor_ids)
+        count=len(self.actor_ids)
+        if len(initial_positions)!=count:raise ValueError('actor position count mismatch')
         self.combo = combo
-        self.actors = [cpu.alloc(0x1a10) for _ in range(5)]
+        self.actors = [cpu.alloc(0x1a10) for _ in range(count)]
         self.actor_slots = {address: slot for slot, address in enumerate(self.actors)}
-        self.opacity = [1.0] * 5
-        self.clip = [4] * 5
-        self.clip_start = [0.0] * 5
-        self.clip_loop = [False] * 5
-        self.blade_life = [0.1] * 5
+        self.opacity = [1.0] * count
+        self.clip = [4] * count
+        self.clip_start = [0.0] * count
+        self.clip_loop = [False] * count
+        self.blade_life = [0.1] * count
         self.time = 0.0
-        self.stage = cpu.alloc(0x80)
+        self.stage = stage or cpu.alloc(0x80)
         for slot, (actor, position) in enumerate(zip(self.actors, initial_positions)):
             cpu.put_u32(self.stage + 0x18 + 4 * slot, actor)
             cpu.write(actor + 0x19b8, struct.pack('<3f', *position))
             # Original ally initializer 0x50987c -> 0x50990b: 45 degrees.
-            cpu.put_f32(actor + 0x19e8, 45.0)
+            cpu.put_f32(actor + 0x19e8, 45.0 if slot<5 else 225.0)
         cpu.write(0x1895561, b'\x01')
         alpha_cell = cpu.alloc(4)
         cpu.write(0x50aae0, b'\xd9\x05' + struct.pack('<I', alpha_cell) + b'\xc3')
@@ -84,6 +88,14 @@ class OriginalActionSampler:
         cpu.intercept(0x50aae0, get_alpha)
         cpu.intercept(0x50ab10, set_alpha)
         cpu.intercept(0x50ac50, set_clip)
+        # CEffAction's modify_last calls CBActor::SetDefaultAction (50acf0).
+        # This changes the fallback clip; it is not an animation-end query.
+        self.default_clip=[4]*count
+        def set_default(c):
+            slot=self.actor_slots[c.u.reg_read(UC_X86_REG_ECX)]
+            self.default_clip[slot]=c.stack_arg(0)
+            c.return_from_hook(cleanup=4)
+        cpu.intercept(0x50acf0,set_default)
         def set_blade(c):
             slot = self.actor_slots[c.u.reg_read(UC_X86_REG_ECX)]
             self.blade_life[slot] = struct.unpack('<f',struct.pack('<I',c.stack_arg(0)))[0]
@@ -102,10 +114,12 @@ class OriginalActionSampler:
         cpu.put_u32(vtable+0x34,upload)
         cpu.put_u32(vtable+0x40,events)
         self.models=[]; self.model_states=[]
-        report=Path(runtime_image).parent.parent/'combo-actor-clips.json'
-        clips=json.loads(report.read_text(encoding='utf8'))['clips']
-        self.native_durations={(r['actor_id'],int(r['action'][1:])):r['duration_native']for r in clips}
-        for slot in range(5):
+        if native_durations is None:
+            report=Path(runtime_image).parent.parent/'combo-actor-clips.json'
+            clips=json.loads(report.read_text(encoding='utf8'))['clips']
+            native_durations={(r['actor_id'],int(r['action'][1:])):r['duration_native']for r in clips}
+        self.native_durations=native_durations
+        for slot in range(count):
             model,state=cpu.alloc(128),cpu.alloc(36)
             cpu.put_u32(model+0x58,animator)
             cpu.put_u32(model+0x60,state)
@@ -132,7 +146,7 @@ class OriginalActionSampler:
         state=self.model_states[slot]
         self.cpu.put_u32(state+0xc,0)
         self.cpu.put_u32(state+0x10,1 if loop else 0)
-        self.cpu.put_u32(state+0x14,0 if loop else self.native_durations[ACTOR_IDS[slot],action])
+        self.cpu.put_u32(state+0x14,0 if loop else self.native_durations[self.actor_ids[slot],action])
 
     def _create(self, track):
         from pal3_flex_effect import _TASK_FLOATS
@@ -152,8 +166,6 @@ class OriginalActionSampler:
         self.track_objects[track['group_id'],track['object_index'],tuple(track['offset'])]=obj
         cpu.call(0x4c0640, obj, (0, *map(float, track['offset'])))
         for task in track['tasks']:
-            if task['modify_last']:
-                raise ValueError('Action task needs model completion emulation')
             pointer = cpu.alloc(124)
             cpu.write(pointer, _TASK_FLOATS.pack(*task['values'],
                 task['required_loops'], task['create_time_slot'], 1,
@@ -190,7 +202,8 @@ class OriginalActionSampler:
                      heading=cpu.f32(actor + 0x19e8), alpha=self.opacity[slot],
                      # Original MV3 draw 1000b1af and export-node 1000ada0
                      # wrap at the last authored key (header duration-1).
-                     action=self.clip[slot], clip_seconds=(cpu.u32(self.model_states[slot]+0xc) % (self.native_durations[ACTOR_IDS[slot],self.clip[slot]]-1) if self.clip_loop[slot] else cpu.u32(self.model_states[slot]+0xc))/4800.,
+                     action=self.clip[slot], clip_seconds=(cpu.u32(self.model_states[slot]+0xc) % (self.native_durations[self.actor_ids[slot],self.clip[slot]]-1) if self.clip_loop[slot] else cpu.u32(self.model_states[slot]+0xc))/4800.,
+                     owned=bool(cpu.read(actor+0x17c,1)[0]),
                      blade_life=self.blade_life[slot],
                      animation_rate=(1.3 if cpu.read(actor+0x17c,1)[0] else .65)*scale,
                      # Original 509efc: owned Action values >=0 show a hand;

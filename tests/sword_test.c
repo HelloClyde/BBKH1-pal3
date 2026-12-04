@@ -127,7 +127,8 @@ int main(void)
     game.sword.charge=0;game.sword.sync_rate=20;
     for(i=0;i<9;++i)CHECK(!pal3_sword_charge_attack(&game,101));
     CHECK(pal3_sword_charge_attack(&game,101));
-    game.sword_skill_enabled=0;CHECK(!pal3_sword_ready(&game,101));
+    game.sword_skill_enabled=0;CHECK(pal3_sword_ready(&game,101));
+    game.sword_enabled=0;CHECK(pal3_sword_ready(&game,101));
     memset(&skill_source,0,sizeof skill_source);
     skill_source.skill_id=2224;skill_source.skill_type=4;skill_source.target_range=4;
     skill_source.attribute_impact_values[0]=-100;

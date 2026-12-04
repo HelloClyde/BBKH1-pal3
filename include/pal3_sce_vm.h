@@ -252,6 +252,8 @@ typedef struct pal3_sce_vm {
     char item_notice[96];
     char caption_name[PAL3_PORTRAIT_NAME_CAPACITY];
     pal3_movie_t movie;
+    u32 floor_up_procedure_id;
+    u32 floor_down_procedure_id;
 } pal3_sce_vm_t;
 
 void pal3_sce_vm_init(
@@ -265,6 +267,10 @@ int pal3_sce_vm_appraise_step(pal3_sce_vm_t *vm,
     const pal3_asset_bundle_t *assets, pal3_game_t *game,
     const pal3_input_state_t *input);
 int pal3_sce_vm_start(pal3_sce_vm_t *vm, u32 procedure_id);
+int pal3_sce_vm_open_world_map(pal3_sce_vm_t *vm,
+    pal3_asset_bundle_t *assets, const pal3_game_t *game);
+int pal3_sce_vm_open_floor(pal3_sce_vm_t *vm,
+    const pal3_asset_bundle_t *assets, const pal3_game_t *game, u16 object_id);
 int pal3_sce_vm_play_movie(
     pal3_sce_vm_t *vm, pal3_audio_t *audio, const char *name
 );

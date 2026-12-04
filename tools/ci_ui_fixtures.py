@@ -30,4 +30,6 @@ def prepare(output):
     ski='\n'.join(ski+['};']).replace('ci_cloud_', 'ci_ski_')
     ski='static const u16 ci_ski_pixels[1]={0};\nstatic const u8 ci_ski_alpha[1]={0};\nstatic const pal3_image_info_disk_t ci_ski_info={1,1,2,1,1,3};\n'+ski+'\n'
     (output/'pal3_ski_ui_art.inc').write_text(ski)
+    flight='static const u16 ci_flight_pixels[1]={0};\nstatic const u8 ci_flight_alpha[1]={0};\nstatic const pal3_image_info_disk_t ci_flight_info={1,1,2,1,1,3};\nstatic const pal3_image_asset_t sword_flight_art[2]={{.info=&ci_flight_info,.pixels=ci_flight_pixels,.alpha=ci_flight_alpha,.alpha_size=1},{.info=&ci_flight_info,.pixels=ci_flight_pixels,.alpha=ci_flight_alpha,.alpha_size=1}};\n'
+    (output/'pal3_sword_flight_art.inc').write_text(flight)
     return output

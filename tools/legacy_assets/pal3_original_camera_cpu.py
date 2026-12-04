@@ -43,16 +43,19 @@ class OriginalCameraSampler:
     unrelated pause flag accessor. Clocks/actor positions are explicit inputs.
     """
     def __init__(self,runtime_image:Path,gbengine_dll:Path,flexcam:bytes,
-                 initial_positions,initial_camera):
+                 initial_positions,initial_camera,*,cpu=None,stage=None,clock=None,actors=None):
         if len(flexcam)!=CAMERA_DATABASE_BYTES:raise ValueError('unexpected flexcam layout')
-        self.cpu=OriginalEffectCPU(runtime_image,gbengine_dll)
+        self.cpu=cpu or OriginalEffectCPU(runtime_image,gbengine_dll)
         self.database=flexcam;self.initial_positions=tuple(initial_positions)
         self.initial_camera=tuple(initial_camera)
         c=self.cpu
-        self.manager=c.alloc(0x70000);self.stage=c.alloc(0x400)
-        self.clock=c.alloc(0x100);self.camera=c.alloc(0x1000)
+        self.manager=c.alloc(0x70000);self.stage=stage or c.alloc(0x400)
+        self.clock=clock or c.alloc(0x100);self.camera=c.alloc(0x1000)
         self.target=c.alloc(0x400);self.effect_state=c.alloc(0x100)
-        self.actors=tuple(c.alloc(0x1c00) for _ in range(11))
+        self.actors=tuple(actors) if actors is not None else tuple(c.alloc(0x1c00) for _ in range(11))
+        if cpu is not None:
+            image=Path(runtime_image).read_bytes()
+            for address in (0x505770,0x505800):c.write(address,image[address-0x400000:address-0x400000+16])
         c.patch_return(0x41c630,4)  # GPU upload, not camera interpolation/math.
         # After playback/quake, Update computes mouse picking and debug planes
         # via the live D3D viewport. They do not change the camera transform.

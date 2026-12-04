@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Pack a host-side JSON regression configuration into PAL3 P3T1."""
+"""Pack a host-side JSON regression configuration into PAL3 P3T1.
+
+With source_pc, source_once=1 executes only that instruction (including its
+wait/resume); source_once=0 continues the procedure from the chosen PC. It is
+not a flag controlling how often the initial jump is applied.
+"""
 
 from __future__ import annotations
 

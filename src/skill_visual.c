@@ -3,6 +3,7 @@
 #include "pal3_memory.h"
 
 typedef struct skill_frame {u32 offset,size,count,crc;} skill_frame_t;
+typedef struct native_key {u16 actor,action,frame,tick;} native_key_t;
 typedef struct pool_row {
     u32 width,height,pixel_offset,pixel_size,pixel_bytes,pixel_crc;
     u32 alpha_offset,alpha_size,alpha_bytes,alpha_crc,codecs,reserved;
@@ -10,6 +11,14 @@ typedef struct pool_row {
 typedef struct skill_state {
     u32 group,duration,loaded_age,geometry_offset,texture_count,format,scratch_size;
     char path[64];
+    char movie[16];
+    u32 movie_start;
+    u32 control_frames,control_mask,control_actors,camera_variants,geometry_frames;
+    pal3_skill_actor_sample_t *actors;
+    u8 *cameras;
+    native_key_t *native_keys;
+    u32 native_count;
+    s32 *bones;
     skill_frame_t *frames;
     pal3_performance_texture_t *textures;
     pal3_performance_quad_t *quads;
@@ -17,6 +26,7 @@ typedef struct skill_state {
     u16 *pixels;
 } skill_state_t;
 static skill_state_t skills[2];
+_Static_assert(sizeof(pal3_skill_actor_sample_t)==32u,"skill Action sample format");
 static struct {pool_row_t *rows;u32 count,offset,size;u8 tag[32];} pool;
 static const char pool_path[]="A:\\PAL3\\retail\\effects\\textures.p3i";
 _Static_assert(sizeof(pool_row_t)==48u,"shared texture row format");
@@ -47,7 +57,7 @@ static int read_header(const char *path,pal3_pack_section_t *sections,u32 *count
     if(!pal3_asset_read_slice(path,0,&h,sizeof(h),total) ||
        h.magic!=PAL3_MAGIC_IMAGE || h.format_version!=1u || h.header_size!=64u ||
        h.flags || h.reserved || h.file_size!=*total || h.section_table_offset!=64u ||
-       !h.section_count || h.section_count>16u || *total>256u*1024u*1024u ||
+       !h.section_count || h.section_count>24u || *total>256u*1024u*1024u ||
        !pal3_asset_read_slice(path,64u,sections,h.section_count*sizeof(*sections),0))return 0;
     for(u32 i=0;i<h.section_count;++i) {
         const pal3_pack_section_t *p=sections+i;
@@ -80,14 +90,77 @@ static void skill_release(skill_state_t *s)
     pal3_memory_free(s->frames);pal3_memory_free(s->textures);
     pal3_memory_free(s->quads);pal3_memory_free(s->packed);
     pal3_memory_free(s->alpha);pal3_memory_free(s->pixels);pal3_memory_free(s->scratch);
+    pal3_memory_free(s->actors);pal3_memory_free(s->cameras);
+    pal3_memory_free(s->native_keys);
+    pal3_memory_free(s->bones);
     bda_memset(s,0,sizeof(*s));
 }
 void pal3_skill_visual_release(void)
 {for(u32 i=0;i<2u;++i)skill_release(skills+i);pool_release();}
 
+static int controls_load(skill_state_t *s,const char *path,const pal3_pack_section_t *sections,u32 count)
+{
+    const pal3_pack_section_t *info=part(sections,count,0x20040u),*actors=part(sections,count,0x20041u),
+        *cameras=part(sections,count,0x20042u),*checksum=part(sections,count,0x20043u),*native=part(sections,count,0x20044u),
+        *bones=part(sections,count,0x20045u);
+    u32 meta[8],expected,n=0,crc;
+    if(!info)return !actors && !cameras && !checksum && !native && !bones;
+    if(!shape(info,32u,32u) || info->count!=1u || !read_bytes(path,info->offset,meta,32u) ||
+       !shape(checksum,4u,4u) || checksum->count!=1u || !read_bytes(path,checksum->offset,&expected,4u) ||
+       meta[0]!=1u || !meta[2] || meta[2]>3600u || (meta[3]&~0x41fu) ||
+       (meta[4]!=0u && meta[4]!=72u) || meta[5] || meta[6] || meta[7])return 0;
+    /* The logical group was read before the optional controls. */
+    if(meta[1]!=s->group)return 0;
+    for(u32 mask=meta[3];mask;mask>>=1u)n+=mask&1u;
+    if(!shape(actors,32u,3600u*6u*6u*32u) || actors->count!=meta[2]*6u*n ||
+       !shape(cameras,32u,3600u*72u*32u) || cameras->count!=meta[2]*meta[4])return 0;
+    if(actors->size) {s->actors=load_part(path,actors,32u,3600u*6u*6u*32u);if(!s->actors)return 0;}
+    if(cameras->size) {s->cameras=load_part(path,cameras,32u,3600u*72u*32u);if(!s->cameras)return 0;}
+    crc=skill_crc(skill_crc(skill_crc(0xffffffffu,meta,32u),s->actors,actors->size),s->cameras,cameras->size);
+    if(native) {
+        if(!shape(native,8u,256u*1024u))return 0;
+        s->native_keys=load_part(path,native,8u,256u*1024u);if(!s->native_keys)return 0;
+        s->native_count=native->count;crc=skill_crc(crc,s->native_keys,native->size);
+        for(u32 i=0;i<s->native_count;++i) {
+            const native_key_t *k=s->native_keys+i,*p=i?k-1:0;
+            if(!k->actor || !k->action)return 0;
+            if(!p || p->actor!=k->actor || p->action!=k->action) {
+                if(k->frame || k->tick || (p && (k->actor<p->actor || (k->actor==p->actor && k->action<p->action))))return 0;
+            } else if(k->frame!=(u32)p->frame+1u || k->tick<=p->tick)return 0;
+        }
+    }
+    if(bones) {
+        if(!shape(bones,96u,3600u*6u*6u*96u) || bones->count!=actors->count)return 0;
+        s->bones=load_part(path,bones,96u,3600u*6u*6u*96u);if(!s->bones)return 0;
+        crc=skill_crc(crc,s->bones,bones->size);
+    }
+    if(~crc!=expected)return 0;
+    for(u32 i=0;i<actors->count;++i) {
+        const pal3_skill_actor_sample_t *p=s->actors+i;
+        if(!p->action || (p->flags&~7u) || p->fraction_q16>65536u)return 0;
+    }
+    for(u32 i=0;i<cameras->count;++i) {u16 flags;bda_memcpy(&flags,s->cameras+i*32u+30u,2u);if(flags>2u)return 0;}
+    s->control_frames=meta[2];s->control_mask=meta[3];s->control_actors=n;s->camera_variants=meta[4];return 1;
+}
+static int controls_prepare(skill_state_t *s,const pal3_pack_section_t *sections,u32 count)
+{
+    char path[64]="A:\\PAL3\\retail\\battle\\";
+    pal3_pack_section_t control_sections[24];u32 total,magic;
+    if(part(sections,count,0x20040u))return controls_load(s,s->path,sections,count);
+    u32 at=22u,source=23u;
+    do {path[at++]=s->path[source];}while(s->path[source++] && at<sizeof(path));
+    if(at>=sizeof(path))return 0;
+    /* Old resource sets have no extra channels; malformed present packs are
+     * rejected rather than partially applying a camera or actor track. */
+    if(!read_bytes(path,0,&magic,4u))return 1;
+    if(magic!=PAL3_MAGIC_IMAGE || !read_header(path,control_sections,&count,&total) ||
+       !part(control_sections,count,0x20040u))return 0;
+    return controls_load(s,path,control_sections,count);
+}
+
 static int pool_prepare(const u8 *tag)
 {
-    pal3_pack_section_t sections[16];
+    pal3_pack_section_t sections[24];
     const pal3_pack_section_t *info,*rows,*data,*checksum;
     u32 count,total,meta[12],expected,crc;
     if(pool.rows) {
@@ -150,7 +223,7 @@ static int texture_load(skill_state_t *s,const pool_row_t *r,u16 *pixels,u8 *alp
 
 u32 pal3_skill_visual_prepare(u32 slot,u32 group)
 {
-    pal3_pack_section_t sections[16];
+    pal3_pack_section_t sections[24];
     const pal3_pack_section_t *clip_part,*frames,*geometry,*textures,*pixels,*alpha,*checksum,*refs_part,*tag_part;
     u32 count,total,clip[4],expected_crc,peak=0,packed_size=0,crc=0xffffffffu,pixel_count=0;
     u32 *refs=0;u8 tag[32];
@@ -169,8 +242,31 @@ u32 pal3_skill_visual_prepare(u32 slot,u32 group)
     pixels=part(sections,count,0x20019u);alpha=part(sections,count,0x2001au);
     checksum=part(sections,count,0x20022u);refs_part=part(sections,count,PAL3_SKILL_TEXTURE_REFS);
     tag_part=part(sections,count,PAL3_SKILL_TEXTURE_TAG);
+    if(!shape(clip_part,16u,16u) || clip_part->count!=1u ||
+       !read_bytes(s->path,clip_part->offset,clip,16u))goto bad;
+    if(clip[0]==8u) {
+        const pal3_pack_section_t *movie=part(sections,count,0x20030u);
+        u8 info[20];
+        if(clip[1]!=group || clip[2] || !clip[3] || clip[3]>3600u ||
+           !shape(movie,20u,20u) || movie->count!=1u ||
+           !shape(checksum,4u,4u) || checksum->count!=1u ||
+           !read_bytes(s->path,movie->offset,info,20u) ||
+           !read_bytes(s->path,checksum->offset,&expected_crc,4u))goto bad;
+        crc=skill_crc(skill_crc(crc,clip,16u),info,20u);
+        if(~crc!=expected_crc || !info[0] || info[15])goto bad;
+        u32 end=0;
+        for(u32 i=0;i<16u;++i) {
+            u8 ch=info[i];
+            if(!ch)end=1u;
+            else if(end || !((ch>='a' && ch<='z') || (ch>='0' && ch<='9') || ch=='_'))goto bad;
+        }
+        bda_memcpy(&s->movie_start,info+16u,4u);
+        if(s->movie_start>=clip[3])goto bad;
+        bda_memcpy(s->movie,info,16u);
+        s->group=group;s->duration=clip[3];s->format=8u;return s->duration;
+    }
     if(!shape(clip_part,16u,16u) || clip_part->count!=1u || !shape(checksum,4u,4u) || checksum->count!=1u ||
-       !shape(geometry,1u,256u*1024u*1024u) || !read_bytes(s->path,clip_part->offset,clip,16u) ||
+       !shape(geometry,1u,256u*1024u*1024u) ||
        !read_bytes(s->path,checksum->offset,&expected_crc,4u) ||
        (clip[0]!=6u && clip[0]!=7u) || clip[1]!=group || clip[2] || !clip[3] || clip[3]>3600u ||
        !shape(frames,16u,3600u*16u) || frames->count!=clip[3] || !shape(textures,24u,256u*24u))goto bad;
@@ -239,9 +335,12 @@ u32 pal3_skill_visual_prepare(u32 slot,u32 group)
         const pal3_performance_texture_t *t=s->textures+i;
         if(!texture_load(s,pool.rows+refs[i],s->pixels+t->first_pixel,s->alpha+t->first_alpha))goto bad;
     }
-    pal3_memory_free(refs);
+    pal3_memory_free(refs);refs=0;
     s->geometry_offset=geometry->offset;s->texture_count=textures->count;
-    s->group=group;s->duration=clip[3];s->loaded_age=0xffffffffu;return s->duration;
+    s->group=group;s->duration=clip[3];s->geometry_frames=clip[3];s->loaded_age=0xffffffffu;
+    if(!controls_prepare(s,sections,count))goto bad;
+    if(s->control_frames>s->duration)s->duration=s->control_frames;
+    return s->duration;
 bad:
     pal3_memory_free(refs);skill_release(s);
     if(!skills[0].duration && !skills[1].duration)pool_release();
@@ -254,7 +353,8 @@ int pal3_skill_visual_frame(u32 slot,u32 age,const pal3_performance_quad_t **qua
     *quads=0;*count=0;
     if(slot>=2u)return -1;
     skill_state_t *s=skills+slot;
-    if(!s->duration || age>=s->duration)return 0;
+    if(s->format==8u)return 0;
+    if(!s->duration || age>=s->geometry_frames)return 0;
     const skill_frame_t *f=s->frames+age;
     if(s->loaded_age!=age && f->count) {
         u32 n=f->size&~PAL3_SKILL_FRAME_SHUFFLE32;
@@ -266,6 +366,85 @@ int pal3_skill_visual_frame(u32 slot,u32 age,const pal3_performance_quad_t **qua
             if(s->quads[i].texture>=s->texture_count || (s->quads[i].flags&~15u))return -1;
     }
     s->loaded_age=age;*quads=s->quads;*count=f->count;return 1;
+}
+const char *pal3_skill_visual_movie(u32 slot,u32 *start_tick)
+{
+    if(slot>=2u || skills[slot].format!=8u)return 0;
+    if(start_tick)*start_tick=skills[slot].movie_start;
+    return skills[slot].movie;
+}
+int pal3_skill_actor_sample(u32 slot,u32 age,u32 role,u32 formation,pal3_skill_actor_sample_t *pose)
+{
+    if(slot>=2u || role>10u || formation<1u || formation>6u || !pose)return -1;
+    const skill_state_t *s=skills+slot;
+    if(age>=s->control_frames || !(s->control_mask&(1u<<role)))return 0;
+    u32 index=0;
+    for(u32 i=0;i<role;++i)index+=(s->control_mask>>i)&1u;
+    const pal3_skill_actor_sample_t *row=s->actors+(age*6u+formation-1u)*s->control_actors+index;
+    if(!(row->flags&1u))return 0;
+    *pose=*row;return 1;
+}
+int pal3_skill_camera_sample(u32 slot,u32 age,u32 side,u32 source,u32 target,pal3_combo_camera_pose_t *pose)
+{
+    if(slot>=2u || side>1u || source>5u || target>5u || !pose)return -1;
+    const skill_state_t *s=skills+slot;
+    if(age>=s->control_frames || !s->camera_variants)return 0;
+    const u8 *row=s->cameras+(age*72u+side*36u+source*6u+target)*32u;
+    u16 active;bda_memcpy(&active,row+30u,2u);if(!active)return 0;
+    bda_memset(pose,0,sizeof(*pose));bda_memcpy(pose,row,30u);return active;
+}
+int pal3_skill_actor_native_frame(u32 slot,u32 actor,pal3_skill_actor_sample_t *pose)
+{
+    if(slot>=2u || actor>65535u || !pose)return -1;
+    const skill_state_t *s=skills+slot;
+    u32 first=0,end=s->native_count;
+    while(first<end) {
+        u32 middle=first+(end-first)/2u;
+        const native_key_t *k=s->native_keys+middle;
+        if(k->actor<actor || (k->actor==actor && k->action<pose->action))first=middle+1u;
+        else end=middle;
+    }
+    if(first==s->native_count || s->native_keys[first].actor!=actor || s->native_keys[first].action!=pose->action)return 0;
+    end=first+1u;
+    while(end<s->native_count && s->native_keys[end].actor==actor && s->native_keys[end].action==pose->action)++end;
+    u32 tick=(u32)(((unsigned long long)pose->clip_seconds_q16*4800u+32768u)/65536u);
+    u32 last=s->native_keys[end-1u].tick;
+    if(tick>(last>3u?last-3u:0u))tick=last>3u?last-3u:0u;
+    while(first+1u<end && s->native_keys[first+1u].tick<=tick)++first;
+    pose->frame=s->native_keys[first].frame;pose->next_frame=pose->frame;pose->fraction_q16=0;
+    if(first+1u<end) {
+        pose->next_frame=s->native_keys[first+1u].frame;
+        pose->fraction_q16=(tick-s->native_keys[first].tick)*65536u/(s->native_keys[first+1u].tick-s->native_keys[first].tick);
+    }
+    return 1;
+}
+const s32 *pal3_skill_actor_weapon(u32 slot,u32 age,u32 role,u32 formation)
+{
+    if(slot>=2u || role>10u || formation<1u || formation>6u)return 0;
+    const skill_state_t *s=skills+slot;
+    if(!s->bones || age>=s->control_frames || !(s->control_mask&(1u<<role)))return 0;
+    u32 index=0;for(u32 i=0;i<role;++i)index+=(s->control_mask>>i)&1u;
+    return s->bones+((age*6u+formation-1u)*s->control_actors+index)*24u;
+}
+int pal3_skill_camera_relative(const pal3_combo_camera_pose_t *base,pal3_combo_camera_pose_t *pose)
+{
+    s16 b[9],d[9],out[9];s32 eye[3],offset[3],result[3];
+    if(!base || !pose)return 0;
+    bda_memcpy(b,&base->right_x_q15,18u);bda_memcpy(d,&pose->right_x_q15,18u);
+    bda_memcpy(eye,&base->eye_x_q16,12u);bda_memcpy(offset,&pose->eye_x_q16,12u);
+    for(u32 axis=0;axis<3u;++axis) {
+        long long v=eye[axis];long long sum=0;
+        for(u32 k=0;k<3u;++k)sum+=(long long)b[k*3u+axis]*offset[k];
+        v+=sum/32767;
+        if(v<(-2147483647LL-1LL) || v>2147483647LL)return 0;
+        result[axis]=(s32)v;
+        for(u32 row=0;row<3u;++row) {
+            sum=0;for(u32 k=0;k<3u;++k)sum+=(long long)d[row*3u+k]*b[k*3u+axis];
+            sum/=32767;if(sum>32767)sum=32767;if(sum< -32767)sum= -32767;
+            out[row*3u+axis]=(s16)sum;
+        }
+    }
+    bda_memcpy(&pose->eye_x_q16,result,12u);bda_memcpy(&pose->right_x_q15,out,18u);return 1;
 }
 const pal3_performance_texture_t *pal3_skill_visual_texture(u32 slot,u32 index)
 {return slot<2u && index<skills[slot].texture_count ? skills[slot].textures+index : 0;}

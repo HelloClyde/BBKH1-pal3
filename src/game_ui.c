@@ -10,6 +10,7 @@ typedef struct pal3_ui_sprite {u16 x,y,w,h;} pal3_ui_sprite_t;
 typedef struct pal3_ui_item {u32 id;u16 group,x,y;const char *description;} pal3_ui_item_t;
 typedef struct pal3_ui_skill {u32 id;const char *description;} pal3_ui_skill_t;
 #include "pal3_game_ui_assets.inc"
+#include "pal3_sword_flight_art.inc"
 #include "pal3_ui_monsters.inc"
 
 enum {UI_STATE,UI_EQUIP,UI_MAGIC,UI_PROP,UI_SWORD,UI_FORMATION,UI_BOOK,UI_SYSTEM};
@@ -23,7 +24,7 @@ static struct {
     pal3_image_asset_t common,page,portraits,preview,book,book_controls;
     u16 *backdrop;
     s16 page_id,preview_id;
-    u8 ready,failed,pressed,music,sfx,sword_from_item,touch_latched,refresh_pending,clock_level;
+    u8 ready,failed,pressed,music,sfx,sword_from_item,touch_latched,refresh_pending,clock_level,sword_flight;
     u8 slots[PAL3_UI_SAVE_SLOT_COUNT];
     u16 list[PAL3_INVENTORY_CAPACITY];
     u32 count,preview_item;
@@ -173,7 +174,7 @@ static void select_tab(pal3_menu_t *m,pal3_game_t *g,const pal3_asset_bundle_t *
     m->ui_confirm=0u;m->ui_focus=UI_TABS;m->mode=PAL3_MENU_MODE_MAIN;
     m->selected=selected[tab];
     if(tab==UI_SWORD) {
-        ui.sword_from_item=0u;pal3_sword_menu_open(m,g,a);
+        ui.sword_from_item=ui.sword_flight=0u;pal3_sword_menu_open(m,g,a);
     } else if(tab==UI_SYSTEM) {
         m->ui_system=0u;slots_refresh();pal3_menu_set_status(m,"");
     } else (void)legacy(m,g,a,in,PAL3_ACTION_CONFIRM);
@@ -499,6 +500,20 @@ pal3_menu_command_t pal3_game_ui_update(pal3_menu_t *m,pal3_game_t *g,
     } else if(m->ui_tab==UI_SWORD) {
         const pal3_sword_menu_view_t *v=pal3_sword_menu_view();
         pal3_input_state_t reference=*in;
+        /* Retail Enable_SwordSkill (138) enables the flight button;
+         * it is saved separately from the purification-page unlock. */
+        if(!v->stage && g->sword_skill_enabled && !ui.sword_from_item) {
+            if((touch && inside(x,y,372,20,68,44)) ||
+               (ui.sword_flight && (keys&PAL3_ACTION_CONFIRM)))
+                return PAL3_MENU_COMMAND_WORLD_MAP;
+            if(ui.sword_flight) {
+                if(keys&(PAL3_ACTION_CANCEL|PAL3_ACTION_LEFT|PAL3_ACTION_DOWN))ui.sword_flight=0u;
+                return command;
+            }
+            if((keys&PAL3_ACTION_RIGHT) && v->region%2u) {
+                ui.sword_flight=1u;return command;
+            }
+        }
         if((keys&PAL3_ACTION_CANCEL) && !v->stage && !ui.sword_from_item){m->ui_focus=UI_TABS;return command;}
         reference.pointer_down=0u;
         if(touch) {
@@ -980,6 +995,11 @@ static void draw_sword(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pal
     text(r,"返回",153,224,0xffffu);
     if(v->stage==1u){text(r,"-",213,224,0xffffu);text(r,"+",263,224,0xffffu);text(r,"预览",310,224,0xffffu);}
     else text(r,"确定",310,224,0xffffu);
+    if(!v->stage && g->sword_skill_enabled && !ui.sword_from_item) {
+        const pal3_image_asset_t *flight=&sword_flight_art[ui.sword_flight ? 1u:0u];
+        image(r,flight,372,20);
+        if(ui.sword_flight)outline(r,371,19,70,46,0xffe0u);
+    }
 }
 
 static void draw_book(pal3_renderer_t *r,const pal3_asset_bundle_t *a,const pal3_game_t *g,const pal3_menu_t *m)

@@ -32,7 +32,7 @@ def main():
                 line=m[1]+json.dumps(desc,ensure_ascii=False)+m[3]
             lines.append(line)
         (out/template.name).write_text('\n'.join(lines)+'\n',encoding='utf-8')
-    for tool,target in [('extract_menu_fonts.py','pal3_menu_font.inc'),('extract_title_clouds.py','pal3_title_cloud_art.inc'),('extract_field_art.py','pal3_field_art.inc'),('extract_ski_ui.py','pal3_ski_ui_art.inc')]:
+    for tool,target in [('extract_menu_fonts.py','pal3_menu_font.inc'),('extract_title_clouds.py','pal3_title_cloud_art.inc'),('extract_field_art.py','pal3_field_art.inc'),('extract_ski_ui.py','pal3_ski_ui_art.inc'),('extract_sword_flight.py','pal3_sword_flight_art.inc')]:
         cmd=[sys.executable,str(ROOT/'tools'/tool),'--install',str(a.install),'--output',str(out/target),
              '--report',str(ROOT/'private'/(tool+'.json'))]
         if a.lzo:cmd+=['--lzo',str(a.lzo)]

@@ -11,6 +11,7 @@
 #include "pal3_menu.h"
 #include "pal3_chest_menu.h"
 #include "pal3_movie.h"
+#include "pal3_combat_movie.h"
 #include "pal3_performance.h"
 #include "pal3_platform.h"
 #include "pal3_renderer.h"
@@ -1231,6 +1232,7 @@ pal3_run_game(
     pal3_game_t game;
     pal3_sce_vm_t vm;
     static pal3_audio_t audio;
+    pal3_combat_movie_t combat_movie;
     pal3_autotest_config_t autotest;
     pal3_script_procedure_disk_t autotest_single_procedure;
     pal3_config_t config;
@@ -1307,6 +1309,7 @@ pal3_run_game(
         return 31;
     }
     pal3_audio_init(&audio);
+    pal3_combat_movie_init(&combat_movie);
     pal3_audio_set_volumes(&audio,config.music_volume,config.sfx_volume);
     /* Pay the firmware PCM startup cost behind the scene transition instead
        of stalling the first audible SFX inside a measured gameplay frame. */
@@ -1914,6 +1917,15 @@ pal3_run_game(
             pal3_log_u32(
                 PAL3_LOG_MENU "ITEM_USE_RESULT=", use_result
             );
+        } else if (menu_command == PAL3_MENU_COMMAND_WORLD_MAP) {
+            if (pal3_sce_vm_open_world_map(&vm, assets, &game) == 0) {
+                pal3_menu_close(&menu);
+                pal3_game_ui_release();
+                menu.ui_active = 0u;
+                pending_logic_pressed = pending_logic_released = 0u;
+                pal3_input_consume_modal(&input);
+                pal3_log_text("MENU=WORLD_MAP");
+            } else pal3_menu_set_status(&menu, "FLIGHT UNAVAILABLE");
         } else if (menu_command == PAL3_MENU_COMMAND_ROTATE) {
             pal3_config_result_t config_result;
             rotation = rotation == PAL3_ROTATE_CW
@@ -2014,6 +2026,14 @@ pal3_run_game(
             if (game.combat.active) {
                 u8 previous_combat_phase = game.combat.phase;
                 u8 previous_result_page = game.combat.result_page;
+                pal3_renderer_prepare_combat_effects(&renderer,assets,&game);
+                int cinematic=pal3_combat_movie_tick(&combat_movie,&game,assets,&audio);
+                if(cinematic<0) {
+                    game.combat.presentation_error=1u;
+                    running=0;
+                    goto logic_step_complete;
+                }
+                if(cinematic>0)goto logic_step_complete;
                 if (autotest_enabled &&
                     autotest.auto_confirm == 1u)
                     logic_input.pressed |= PAL3_ACTION_CONFIRM;
@@ -2129,6 +2149,16 @@ pal3_run_game(
                 game_input.released = 0u;
             }
             pal3_game_update(&game, assets, &game_input);
+            if (game.pending_floor && !menu.open && !game.combat.active &&
+                vm.state == PAL3_SCE_VM_IDLE) {
+                u16 object_id = game.pending_floor - 1u;
+                game.pending_floor = 0u;
+                if (pal3_sce_vm_open_floor(&vm, assets, &game, object_id) != 0)
+                    pal3_sce_vm_fail_scene(&vm);
+                pending_logic_pressed = pending_logic_released = 0u;
+                pal3_input_consume_modal(&input);
+                goto logic_step_complete;
+            }
             if (game.pending_chest && !menu.open && !game.combat.active &&
                 vm.state == PAL3_SCE_VM_IDLE) {
                 pal3_chest_menu_open(&menu, &game, &input);
@@ -2628,7 +2658,10 @@ logic_step_complete:
                 break;
             }
         }
-        pal3_renderer_render(
+        if(combat_movie.movie.active) {
+            pal3_renderer_front_movie(&renderer,&combat_movie.movie);
+            pal3_audio_pump(&audio);
+        } else pal3_renderer_render(
             &renderer,
             assets,
             &game,
@@ -2644,7 +2677,7 @@ logic_step_complete:
         );
         present_start = pal3_platform_time_ms();
 #if defined(H1PAL3_NATIVE) && defined(PAL3_LCD565_PRESENT) && PAL3_LCD565_PRESENT
-        h1pal3_lcd565_request(!menu.open && !vm.movie.active && !PAL3_PLATFORM_CLOSING());
+        h1pal3_lcd565_request(!menu.open && !vm.movie.active && !combat_movie.movie.active && !PAL3_PLATFORM_CLOSING());
 #endif
         (void)pal3_platform_present(
             platform, pal3_renderer_pixels(&renderer), rotation
@@ -2831,6 +2864,7 @@ logic_step_complete:
             ? PAL3_LOG_FINAL "ROTATION=CW" : PAL3_LOG_FINAL "ROTATION=CCW"
     );
     pal3_performance_release();
+    pal3_combat_movie_close(&combat_movie,&audio);
     pal3_sce_vm_shutdown(&vm);
     pal3_audio_shutdown(&audio);
     pal3_renderer_shutdown(&renderer);

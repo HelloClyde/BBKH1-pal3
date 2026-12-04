@@ -19,13 +19,18 @@ from unicorn.x86_const import (
 )
 
 VERIFIED_IMAGE_SHA256 = "1ef09ab486a26de4933e1b88b6d4a5973b75056b741d30a9bfa19b3647c787b1"
+# Second owned Steam capture of the same address layout. Keep an exact image
+# allowlist: live captures contain process-specific data and are not binaries
+# that can be shipped with the converter.
+VERIFIED_IMAGES = frozenset((VERIFIED_IMAGE_SHA256,
+    "e18eb8422e44dd87d78c78d7ee400e16319c83822cefdefd0d1b1ac0ce4ac559"))
 
 
 class OriginalEffectCPU:
     """A fresh isolated x86 address space; no OS emulation or live process."""
     def __init__(self, runtime_image: Path, gbengine_dll: Path):
         data = runtime_image.read_bytes()
-        if hashlib.sha256(data).hexdigest() != VERIFIED_IMAGE_SHA256:
+        if hashlib.sha256(data).hexdigest() not in VERIFIED_IMAGES:
             raise ValueError("unknown PAL3 runtime image; effect addresses are version specific")
         self.u = Uc(UC_ARCH_X86, UC_MODE_32)
         self.u.mem_map(0x400000, 0x14C0000)

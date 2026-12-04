@@ -32,9 +32,6 @@
 #define PAL3_HIDE_FIGHT_GUARD_ACTOR_ID 277u
 #define PAL3_HIDE_FIGHT_SUCCESS_PROC_ID 1701u
 #define PAL3_HIDE_FIGHT_FAILURE_PROC_ID 1702u
-#define PAL3_HIDE_FIGHT_GOAL_X 27u
-#define PAL3_HIDE_FIGHT_GOAL_Z 118u
-#define PAL3_HIDE_FIGHT_GOAL_RADIUS 2u
 #define PAL3_HIDE_FIGHT_CLOSE_RANGE 24u
 #define PAL3_HIDE_FIGHT_VIEW_RANGE 72u
 #define PAL3_CAVE_GAME_DURATION_TICKS 1800u
@@ -1688,31 +1685,38 @@ static int pal3_game_player_blocked(
         );
 }
 
-static int pal3_game_hide_fight_update(
-    pal3_game_t *game, const pal3_scene_asset_t *scene
+/* Retail 0x407640: Q01 settles when any requested dress is owned.
+ * The other stealth course (Q09) settles in nav rectangle23,93..30,96. */
+static int pal3_game_hide_fight_succeeded(
+    const pal3_game_t *game, const pal3_asset_bundle_t *assets
 )
 {
-    u32 cell_x;
-    u32 cell_z;
+    u32 cell_x, cell_z;
+    if ((assets->current_scene[0] == 'Q' ||
+         assets->current_scene[0] == 'q') &&
+        assets->current_scene[1] == '0' &&
+        assets->current_scene[2] == '1' &&
+        assets->current_scene[3] == 0) {
+        return pal3_game_inventory_count(game, 6308u) != 0u ||
+            pal3_game_inventory_count(game, 6309u) != 0u ||
+            pal3_game_inventory_count(game, 6310u) != 0u;
+    }
+    return pal3_nav_world_to_cell(
+        &assets->scene, game->player.nav_layer,
+        game->player.world_x_q16, game->player.world_z_q16,
+        &cell_x, &cell_z) == PAL3_NAV_OK &&
+        cell_x >= 23u && cell_x <= 30u &&
+        cell_z >= 93u && cell_z <= 96u;
+}
+
+static int pal3_game_hide_fight_update(
+    pal3_game_t *game, const pal3_asset_bundle_t *assets
+)
+{
     u32 npc_index;
     if (!game->hide_fight_active || !game->triggers_enabled)
         return 0;
-    if (pal3_nav_world_to_cell(
-            scene,
-            game->player.nav_layer,
-            game->player.world_x_q16,
-            game->player.world_z_q16,
-            &cell_x,
-            &cell_z
-        ) == PAL3_NAV_OK &&
-        cell_x >= PAL3_HIDE_FIGHT_GOAL_X -
-            PAL3_HIDE_FIGHT_GOAL_RADIUS &&
-        cell_x <= PAL3_HIDE_FIGHT_GOAL_X +
-            PAL3_HIDE_FIGHT_GOAL_RADIUS &&
-        cell_z >= PAL3_HIDE_FIGHT_GOAL_Z -
-            PAL3_HIDE_FIGHT_GOAL_RADIUS &&
-        cell_z <= PAL3_HIDE_FIGHT_GOAL_Z +
-            PAL3_HIDE_FIGHT_GOAL_RADIUS) {
+    if (pal3_game_hide_fight_succeeded(game, assets)) {
         game->hide_fight_active = 0u;
         game->last_trigger_proc_id =
             PAL3_HIDE_FIGHT_SUCCESS_PROC_ID;
@@ -2548,6 +2552,8 @@ static void pal3_update_interaction(
             node->waypoint_count > 1u;
         is_item_trigger = pal3_node_is_item_trigger(node);
         is_direct = is_switch || is_item_trigger ||
+            (node->node_type == 38u &&
+             (node->parameters[0] > 0 || node->parameters[1] > 0)) ||
             node->trigger_type == 2u;
         node_range = is_switch
             ? PAL3_SWITCH_INTERACTION_RANGE_UNITS
@@ -2670,7 +2676,11 @@ static void pal3_update_interaction(
                 pal3_scene_node_by_id(
                     scene, game->interaction_index
                 );
-            if (node && node->node_type == 26u) {
+            if (node && node->node_type == 38u) {
+                game->pending_floor = node->index + 1u;
+                game->player.moving = 0u;
+                return;
+            } else if (node && node->node_type == 26u) {
                 game->pending_chest = node->index + 1u;
                 return;
             } else if (node && node->node_type == 24u) {
@@ -2949,6 +2959,7 @@ int pal3_game_progression_reset(
     bda_memset(game->pickup_taken_words, 0, sizeof(game->pickup_taken_words));
     bda_memset(game->pickup_failure_words, 0, sizeof(game->pickup_failure_words));
     game->pending_chest = 0u;
+    game->pending_floor = 0u;
     bda_memset(game->encounter_defeated_words, 0, sizeof(game->encounter_defeated_words));
     game->encounter_role = game->encounter_slot = game->encounter_cooldown = 0u;
     game->encounter_seed = 0u;
@@ -3245,6 +3256,7 @@ void pal3_game_scene_changed(
     game->encounter_role = game->encounter_slot = 0u;
     game->encounter_cooldown = 30u;
     game->pending_chest = 0u;
+    game->pending_floor = 0u;
     game->treasure_hint_object = game->treasure_hint_ticks = 0u;
     game->interaction_index = 0u;
     game->interaction_distance = 0xffffu;
@@ -3252,7 +3264,8 @@ void pal3_game_scene_changed(
     game->trigger_flash_ticks = 0u;
     game->active_trigger_node = PAL3_NO_TRIGGER_NODE;
     game->trigger_node_inside = 0u;
-    game->hide_fight_active = 0u;
+    /* Stealth spans warehouse floors / mansion rooms. Only its win/lose
+     * path or a new game owns this mode, not an ordinary scene transition. */
     game->cave_game_active = 0u;
     /*
      * trigger_count is the main-loop event sequence, so it must remain
@@ -3634,7 +3647,7 @@ int pal3_game_camera_focus_object(
     return 0;
 }
 
-static void pal3_camera_state_save(
+void pal3_camera_state_save(
     const pal3_game_t *game, pal3_camera_state_t *state
 )
 {
@@ -3658,7 +3671,7 @@ static void pal3_camera_state_save(
         ((game->camera_focus_object_active>=2u && !game->camera_focus_object_id) ? 0x80u : 0u);
 }
 
-static void pal3_camera_state_restore(
+void pal3_camera_state_restore(
     pal3_game_t *game, const pal3_camera_state_t *state
 )
 {
@@ -6121,6 +6134,40 @@ int pal3_game_role_path_out_step(
         return 1;
     }
     return 0;
+}
+
+int pal3_game_role_preload_action(
+    pal3_game_t *game, pal3_asset_bundle_t *assets,
+    s32 role_id, const char *action
+)
+{
+    const pal3_npc_t *npc;
+    u16 actor_id = 0u;
+    if (!game || !assets || !action || !action[0])
+        return -1;
+    role_id = pal3_game_resolve_role_id(game, role_id);
+    if (role_id == 0)
+        actor_id = 101u;
+    else if ((npc = pal3_game_find_npc(game, role_id)) != 0)
+        actor_id = npc->actor_id;
+    else if (role_id > 0 && role_id <= 5)
+        actor_id = pal3_party_actor_model(game, (u32)role_id);
+    else {
+        for (u32 i = 0u; i < assets->scene.role_count; ++i)
+            if (assets->scene.roles[i].index == role_id) {
+                actor_id = pal3_role_actor_id(
+                    &assets->scene, assets->scene.roles + i
+                );
+                break;
+            }
+    }
+    if (!actor_id)
+        return -2;
+    if (pal3_asset_find_actor_clip(assets, actor_id, action))
+        return 0;
+    return pal3_asset_bundle_load_actor_clip(
+        assets, actor_id, action
+    ) == PAL3_ASSET_OK ? 0 : -3;
 }
 
 int pal3_game_role_action_start(
@@ -10967,6 +11014,7 @@ static void pal3_combat_feedback_begin(
             &combat->enemy_feedback[index], &combat->enemies[index]
         );
     combat->event_id = event_id;
+    ++combat->event_serial;
     combat->event_ticks = PAL3_COMBAT_FEEDBACK_DURATION;
     combat->event_kind = (u8)kind;
     combat->event_source_side = source_side;
@@ -16332,10 +16380,11 @@ void pal3_game_update(
         if (pal3_game_cave_update(game))
             return;
     } else if (game->hide_fight_active) {
-        game->interaction_kind = PAL3_INTERACTION_NONE;
-        game->interaction_proc_id = 0u;
+        /* Doors and dress chests still accept ordinary interaction while
+         * patrol detection replaces ordinary monster encounters. */
+        pal3_update_interaction(game, assets, input);
         if (pal3_game_hide_fight_update(
-                game, &assets->scene
+                game, assets
             ))
             return;
     } else {
@@ -16484,7 +16533,7 @@ void pal3_game_update(
     }
     if (game->hide_fight_active)
         (void)pal3_game_hide_fight_update(
-            game, &assets->scene
+            game, assets
         );
 }
 

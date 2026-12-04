@@ -5,7 +5,7 @@
 
 #define PAL3_COMBO_ACTOR_SECTION 0x7001au
 #define PAL3_COMBO_FRAME_TIME_SECTION 0x7001fu
-#define PAL3_COMBO_ACTOR_MAX_VERTICES 1536u
+#define PAL3_COMBO_ACTOR_MAX_VERTICES 2048u
 
 typedef struct pal3_combo_actor_pose {
     const pal3_actor_asset_t *actor;
@@ -17,6 +17,7 @@ typedef struct pal3_combo_actor_pose {
     u16 action;
     u8 alpha;
     signed char left_weapon, right_weapon;
+    const s32 *weapon_matrices; /* Optional current right/left 3x4 matrices. */
 } pal3_combo_actor_pose_t;
 
 /* 1: original samples present; 0: no original track; -1: malformed/missing clip. */

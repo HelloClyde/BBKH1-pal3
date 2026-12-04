@@ -45,7 +45,7 @@ static int sword_equipped(const pal3_game_t *game, u32 actor_id)
 
 int pal3_sword_ready(const pal3_game_t *game, u32 actor_id)
 {
-    return sword_equipped(game, actor_id) && game->sword_skill_enabled &&
+    return sword_equipped(game, actor_id) &&
         game->sword.charge >= PAL3_SWORD_CHARGE_MAX;
 }
 
