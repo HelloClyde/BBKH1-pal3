@@ -46,6 +46,8 @@
 
 提交前产物与回执位于 `build/push-main-20261204/`。已还原各文件原有换行格式；没有通过格式改动替换整份源文件。
 
+主干提交 `ae490b1` 已在干净检出中执行全套 CI：151 项中 146 项通过，5 项因缺少可选原版动作、武器、性能资源、剧情脚本或字库夹具跳过；完整合成编译、固定 SDK 核对及源码审计通过。使用外部原版私有构建输入重新生成的正式 BDA 与上述最新候选逐字节一致，源码包与 SHA256 清单检查亦通过。回执为 `clean/build/ci-verification.json`、`clean-private-build.log`、`clean-package.log`、`clean-dist-verification.log` 和 `review.json`。
+
 ## 验证边界与产物
 
 - 普通候选 BDA：1,730,712 字节；SHA256 `42ed761386cd5811b63220676de349cde8ae5e47ad1affec53ac419bcfba8a72`。
